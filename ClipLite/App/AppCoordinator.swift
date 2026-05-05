@@ -1,6 +1,16 @@
 import AppKit
 import Foundation
 
+private struct StorageCleanupPolicy: Equatable {
+    let maxItemCount: Int
+    let maxRetentionDays: Int
+
+    init(settings: AppSettings) {
+        maxItemCount = settings.maxItemCount
+        maxRetentionDays = settings.maxRetentionDays
+    }
+}
+
 @MainActor
 final class AppCoordinator {
     private static let autoPasteDelayNanoseconds: UInt64 = 50_000_000
@@ -42,6 +52,7 @@ final class AppCoordinator {
     private var statusBarController: StatusBarController?
     private var activeHotkeyPreset: HotkeyPreset?
     private var pendingPasteTask: Task<Void, Never>?
+    private var activeCleanupPolicy: StorageCleanupPolicy?
 
     func start() {
         Logger.info("ClipLite launching")
@@ -107,7 +118,7 @@ final class AppCoordinator {
             let monitor = ClipboardMonitor(
                 parser: ClipboardParser(),
                 historyStore: store,
-                pollingInterval: 0.12
+                pollingInterval: 0.25
             )
             monitor.settingsProvider = { [weak self] in
                 self?.settingsManager.settings ?? .default
@@ -131,6 +142,7 @@ final class AppCoordinator {
             }
 
             cleanupService?.runNow(settings: settingsManager.settings, reason: "startup")
+            activeCleanupPolicy = StorageCleanupPolicy(settings: settingsManager.settings)
         } catch {
             Logger.error("Failed to initialize storage: \(error)")
             loadMockDataFallback()
@@ -145,17 +157,23 @@ final class AppCoordinator {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let selectedPreset = self.settingsManager.settings.hotkeyPreset
+                let currentSettings = self.settingsManager.settings
+                let selectedPreset = currentSettings.hotkeyPreset
                 if selectedPreset != self.activeHotkeyPreset {
                     self.applyHotkey(selectedPreset)
                 }
-                self.applyTheme(self.settingsManager.settings.themeMode)
+                self.applyTheme(currentSettings.themeMode)
                 self.refreshItemsFromStore()
-                self.cleanupService?.scheduleThrottled(
-                    settings: self.settingsManager.settings,
-                    reason: "settings changed",
-                    delay: 0.1
-                )
+
+                let cleanupPolicy = StorageCleanupPolicy(settings: currentSettings)
+                if cleanupPolicy != self.activeCleanupPolicy {
+                    self.activeCleanupPolicy = cleanupPolicy
+                    self.cleanupService?.scheduleThrottled(
+                        settings: currentSettings,
+                        reason: "storage settings changed",
+                        delay: 0.1
+                    )
+                }
             }
         }
     }
