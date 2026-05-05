@@ -79,6 +79,48 @@ final class HistoryStoreIntegrationTests: XCTestCase {
         XCTAssertEqual(items.count, 3)
     }
 
+    func test_deleteClip_RemovesRecordAndPayloadFiles() throws {
+        let store = try makeStore()
+        let settings = settings(ignoreConsecutiveDuplicates: false, ignoreWhitespaceText: true)
+
+        guard case .inserted(let inserted) = store.saveTextClip("delete-me", settings: settings) else {
+            XCTFail("Expected insert to succeed")
+            return
+        }
+
+        let item = try XCTUnwrap(store.fetchRecent(limit: 10).first)
+        XCTAssertEqual(item.id, inserted.id)
+
+        let archiveURL = try XCTUnwrap(item.pasteboardPath).resolveAppPath()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: archiveURL.path))
+
+        XCTAssertTrue(store.deleteClip(id: item.id))
+        XCTAssertTrue(store.fetchRecent(limit: 10).isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: archiveURL.path))
+    }
+
+    func test_deleteAllClips_RemovesRecordsAndPayloadFiles() throws {
+        let store = try makeStore()
+        let settings = settings(ignoreConsecutiveDuplicates: false, ignoreWhitespaceText: true)
+
+        for text in ["first", "second"] {
+            guard case .inserted = store.saveTextClip(text, settings: settings) else {
+                XCTFail("Expected insert to succeed")
+                return
+            }
+        }
+
+        let items = store.fetchRecent(limit: 10)
+        let archiveURLs = try items.map { try XCTUnwrap($0.pasteboardPath).resolveAppPath() }
+        XCTAssertEqual(items.count, 2)
+
+        XCTAssertEqual(store.deleteAllClips(), 2)
+        XCTAssertTrue(store.fetchRecent(limit: 10).isEmpty)
+        for archiveURL in archiveURLs {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: archiveURL.path))
+        }
+    }
+
     @MainActor
     func test_savePDFClipAndFetchRecent_PersistsPDFMetadataAndPaths() throws {
         let store = try makeStore()
@@ -144,5 +186,11 @@ final class HistoryStoreIntegrationTests: XCTestCase {
     private func makePDFData() -> Data {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 160, height: 90))
         return view.dataWithPDF(inside: view.bounds)
+    }
+}
+
+private extension String {
+    func resolveAppPath() throws -> URL {
+        try AppPaths.resolveRelativePath(self)
     }
 }

@@ -11,6 +11,7 @@ final class ClipboardPanelController: NSObject {
 
     private let viewModel: ClipboardPanelViewModel
     private let onConfirmSelection: () -> Void
+    private let onDeleteItem: (ClipItem) -> Void
     private var panel: ClipboardPanel?
     private var isHiding = false
 
@@ -18,9 +19,14 @@ final class ClipboardPanelController: NSObject {
         panel?.isVisible ?? false
     }
 
-    init(viewModel: ClipboardPanelViewModel, onConfirmSelection: @escaping () -> Void) {
+    init(
+        viewModel: ClipboardPanelViewModel,
+        onConfirmSelection: @escaping () -> Void,
+        onDeleteItem: @escaping (ClipItem) -> Void
+    ) {
         self.viewModel = viewModel
         self.onConfirmSelection = onConfirmSelection
+        self.onDeleteItem = onDeleteItem
         super.init()
     }
 
@@ -54,7 +60,8 @@ final class ClipboardPanelController: NSObject {
 
         let rootView = ClipboardPanelView(
             viewModel: viewModel,
-            onConfirmSelection: onConfirmSelection
+            onConfirmSelection: onConfirmSelection,
+            onDeleteItem: onDeleteItem
         )
         let hostingView = NSHostingView(rootView: rootView)
         panel.contentView = hostingView

@@ -70,6 +70,30 @@ final class ClipboardPanelViewModel: ObservableObject {
         applyFilter(keepCurrentSelection: true)
     }
 
+    func removeItem(id: UUID) {
+        let previousSelectedIndex = selectedIndex
+        allItems.removeAll { $0.id == id }
+        totalItemCount = allItems.count
+        trimCachesForCurrentItems()
+        applyFilter(keepCurrentSelection: false)
+
+        if let previousSelectedIndex, !items.isEmpty {
+            selectedIndex = min(previousSelectedIndex, items.count - 1)
+        }
+    }
+
+    func removeAllItems() {
+        allItems = []
+        items = []
+        totalItemCount = 0
+        selectedIndex = nil
+        previewedItemID = nil
+        thumbnailCache = [:]
+        previewCache = [:]
+        loadingThumbnailIDs = []
+        loadingPreviewIDs = []
+    }
+
     func selectFirstItem() {
         selectedIndex = items.isEmpty ? nil : 0
     }

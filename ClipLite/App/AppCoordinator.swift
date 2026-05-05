@@ -15,7 +15,8 @@ final class AppCoordinator {
     private lazy var pasteExecutor = PasteExecutor(permissionService: permissionService)
     private lazy var panelController = ClipboardPanelController(
         viewModel: viewModel,
-        onConfirmSelection: { [weak self] in self?.handleConfirmSelection() }
+        onConfirmSelection: { [weak self] in self?.handleConfirmSelection() },
+        onDeleteItem: { [weak self] item in self?.handleDeleteItem(item) }
     )
     private lazy var keyRouter = PanelKeyEventRouter(
         onMoveUp: { [weak self] in self?.handleMoveSelectionUp() },
@@ -26,6 +27,7 @@ final class AppCoordinator {
         onTypeToSearch: { [weak self] text in self?.handleTypeToSearch(text) ?? false },
         onCycleFilter: { [weak self] forward in self?.handleCycleFilter(forward: forward) ?? false },
         onTogglePreview: { [weak self] in self?.handlePreviewToggle() ?? false },
+        onDeleteSelection: { [weak self] in self?.handleDeleteSelection() ?? false },
         onEscape: { [weak self] in self?.handleEscape() },
         isSearchFieldFocused: { [weak self] in self?.viewModel.isSearchFieldFocused ?? false }
     )
@@ -349,6 +351,28 @@ final class AppCoordinator {
         return true
     }
 
+    private func handleDeleteSelection() -> Bool {
+        guard let selectedItem = viewModel.selectedItem else {
+            NSSound.beep()
+            return true
+        }
+
+        handleDeleteItem(selectedItem)
+        return true
+    }
+
+    private func handleDeleteItem(_ item: ClipItem) {
+        if let historyStore {
+            guard historyStore.deleteClip(id: item.id) else {
+                NSSound.beep()
+                return
+            }
+        }
+
+        viewModel.removeItem(id: item.id)
+        pasteFeedbackController.show(message: "Deleted clipboard item.")
+    }
+
     private func showPanel() {
         refreshItemsFromStore()
         viewModel.prepareForPresentation()
@@ -378,6 +402,43 @@ final class AppCoordinator {
             showPanel()
         }
     }
+
+    private func confirmAndClearHistory() {
+        let currentCount = viewModel.totalItemCount
+        guard currentCount > 0 else {
+            pasteFeedbackController.show(message: "Clipboard history is already empty.")
+            return
+        }
+
+        NSApp.activate(ignoringOtherApps: true)
+
+        let alert = NSAlert()
+        alert.messageText = "Clear Clipboard History?"
+        alert.informativeText = "This removes all saved clipboard items and stored payload files."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Clear History")
+        alert.addButton(withTitle: "Cancel")
+
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            return
+        }
+
+        let deletedCount: Int
+        if let historyStore {
+            deletedCount = historyStore.deleteAllClips()
+            guard deletedCount > 0 else {
+                NSSound.beep()
+                pasteFeedbackController.show(message: "Failed to clear clipboard history.")
+                return
+            }
+        } else {
+            deletedCount = currentCount
+        }
+
+        viewModel.removeAllItems()
+        hidePanel()
+        pasteFeedbackController.show(message: "Cleared \(deletedCount) clipboard items.")
+    }
 }
 
 extension AppCoordinator: StatusBarControllerDelegate {
@@ -387,6 +448,10 @@ extension AppCoordinator: StatusBarControllerDelegate {
 
     func statusBarDidRequestOpenSettings() {
         settingsWindowController?.showOrFocus()
+    }
+
+    func statusBarDidRequestClearHistory() {
+        confirmAndClearHistory()
     }
 
     func statusBarDidRequestQuit() {

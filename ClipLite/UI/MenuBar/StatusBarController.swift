@@ -5,6 +5,7 @@ import Foundation
 protocol StatusBarControllerDelegate: AnyObject {
     func statusBarDidRequestShowPanel()
     func statusBarDidRequestOpenSettings()
+    func statusBarDidRequestClearHistory()
     func statusBarDidRequestQuit()
 }
 
@@ -52,6 +53,10 @@ final class StatusBarController: NSObject {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        let clearHistoryItem = NSMenuItem(title: "Clear History", action: #selector(handleClearHistory), keyEquivalent: "")
+        clearHistoryItem.target = self
+        menu.addItem(clearHistoryItem)
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: "Quit ClipLite", action: #selector(handleQuit), keyEquivalent: "q")
@@ -69,6 +74,11 @@ final class StatusBarController: NSObject {
     @objc
     private func handleOpenSettings() {
         delegate?.statusBarDidRequestOpenSettings()
+    }
+
+    @objc
+    private func handleClearHistory() {
+        delegate?.statusBarDidRequestClearHistory()
     }
 
     @objc

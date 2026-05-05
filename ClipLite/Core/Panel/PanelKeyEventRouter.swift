@@ -13,6 +13,7 @@ final class PanelKeyEventRouter {
     private let onTypeToSearch: (String) -> Bool
     private let onCycleFilter: (Bool) -> Bool
     private let onTogglePreview: () -> Bool
+    private let onDeleteSelection: () -> Bool
     private let onEscape: () -> Void
     private let isSearchFieldFocused: () -> Bool
 
@@ -25,6 +26,7 @@ final class PanelKeyEventRouter {
         onTypeToSearch: @escaping (String) -> Bool,
         onCycleFilter: @escaping (Bool) -> Bool,
         onTogglePreview: @escaping () -> Bool,
+        onDeleteSelection: @escaping () -> Bool,
         onEscape: @escaping () -> Void,
         isSearchFieldFocused: @escaping () -> Bool
     ) {
@@ -36,6 +38,7 @@ final class PanelKeyEventRouter {
         self.onTypeToSearch = onTypeToSearch
         self.onCycleFilter = onCycleFilter
         self.onTogglePreview = onTogglePreview
+        self.onDeleteSelection = onDeleteSelection
         self.onEscape = onEscape
         self.isSearchFieldFocused = isSearchFieldFocused
     }
@@ -83,6 +86,8 @@ final class PanelKeyEventRouter {
             return true
         case 49: // space
             return handleSpaceToggle(event: event)
+        case 51, 117: // delete / forward delete
+            return handleDelete(event: event)
         case 53: // escape
             onEscape()
             return true
@@ -125,6 +130,18 @@ final class PanelKeyEventRouter {
         }
 
         return onCycleFilter(!modifiers.contains(.shift))
+    }
+
+    private func handleDelete(event: NSEvent) -> Bool {
+        guard !isSearchFieldFocused() else {
+            return false
+        }
+
+        if !event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+            return false
+        }
+
+        return onDeleteSelection()
     }
 
     private func handleTypeToSearch(event: NSEvent) -> Bool {
