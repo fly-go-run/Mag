@@ -43,6 +43,29 @@ final class ClipboardArchivePipelineTests: XCTestCase {
         XCTAssertEqual(payload.fileURLs, [firstURL, secondURL])
     }
 
+    func test_parse_WhenPasteboardContainsSinglePDFFileURL_ReturnsPDFPayload() throws {
+        let pdfData = makePDFData()
+        let pdfURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("archive-pipeline-\(UUID().uuidString).pdf")
+        try pdfData.write(to: pdfURL, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: pdfURL) }
+
+        let item = NSPasteboardItem()
+        XCTAssertTrue(item.setString(pdfURL.absoluteString, forType: .fileURL))
+
+        let parser = ClipboardParser()
+        let pasteboard = MockClipboardReadingPasteboard(items: [item])
+
+        guard case .pdf(let payload) = parser.parse(from: pasteboard) else {
+            XCTFail("Expected PDF payload")
+            return
+        }
+
+        XCTAssertEqual(payload.data, pdfData)
+        XCTAssertEqual(payload.sourceURL, pdfURL.standardizedFileURL)
+        XCTAssertEqual(payload.archive.fileURLs, [pdfURL])
+    }
+
     func test_parse_WhenPasteboardContainsIgnoredPrivacyMarker_ReturnsNil() {
         let item = NSPasteboardItem()
         XCTAssertTrue(item.setString("secret", forType: .string))

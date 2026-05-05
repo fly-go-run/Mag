@@ -158,19 +158,22 @@ final class HistoryStoreIntegrationTests: XCTestCase {
             width: 160,
             height: 90,
             archive: archive,
-            settings: settings
+            settings: settings,
+            sourceURL: URL(fileURLWithPath: "/tmp/report.pdf")
         ) else {
             XCTFail("Expected PDF insert to succeed")
             return
         }
 
         XCTAssertEqual(inserted.type, .pdf)
+        XCTAssertEqual(inserted.textPreview, "report.pdf")
         XCTAssertNotNil(inserted.binaryPath)
         XCTAssertNotNil(inserted.pasteboardPath)
 
         let items = store.fetchRecent(limit: 10)
         XCTAssertEqual(items.count, 1)
         XCTAssertEqual(items[0].type, .pdf)
+        XCTAssertEqual(items[0].textPreview, "report.pdf")
         XCTAssertNotNil(items[0].binaryPath)
         XCTAssertNotNil(items[0].pasteboardPath)
         XCTAssertNotNil(items[0].thumbnailPath)

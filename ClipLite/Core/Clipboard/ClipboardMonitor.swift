@@ -64,6 +64,7 @@ final class ClipboardMonitor: NSObject {
                         height: pdf.height,
                         archive: pdf.archive,
                         settings: settings,
+                        sourceURL: pdf.sourceURL,
                         sourceApp: sourceApp
                     )
                 case .file(let file):
