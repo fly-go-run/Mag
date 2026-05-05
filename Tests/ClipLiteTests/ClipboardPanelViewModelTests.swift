@@ -88,6 +88,39 @@ final class ClipboardPanelViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.activeFilter, .file)
     }
 
+    func test_removeItem_RemovesFromCurrentFilterAndKeepsNearbySelection() {
+        let viewModel = ClipboardPanelViewModel()
+        let items = [
+            makeTextItem(text: "first"),
+            makeTextItem(text: "second"),
+            makeTextItem(text: "third")
+        ]
+
+        viewModel.setItems(items)
+        XCTAssertTrue(viewModel.select(index: 1))
+
+        viewModel.removeItem(id: items[1].id)
+
+        XCTAssertEqual(viewModel.totalItemCount, 2)
+        XCTAssertEqual(viewModel.items.map(\.id), [items[0].id, items[2].id])
+        XCTAssertEqual(viewModel.selectedItem?.id, items[2].id)
+    }
+
+    func test_removeAllItems_ClearsPanelState() {
+        let viewModel = ClipboardPanelViewModel()
+        let items = [makeTextItem(text: "first")]
+
+        viewModel.setItems(items)
+        viewModel.showPreview(for: items[0].id)
+
+        viewModel.removeAllItems()
+
+        XCTAssertEqual(viewModel.totalItemCount, 0)
+        XCTAssertTrue(viewModel.items.isEmpty)
+        XCTAssertNil(viewModel.selectedItem)
+        XCTAssertNil(viewModel.previewedItemID)
+    }
+
     private func makeTextItem(text: String) -> ClipItem {
         makeItem(type: .text, preview: text, textContent: text)
     }

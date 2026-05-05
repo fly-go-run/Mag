@@ -300,22 +300,42 @@ final class HistoryStore: @unchecked Sendable {
             do {
                 let records = try sqlite.cleanup(maxItemCount: safeCount, cutoffDate: cutoffDate)
                 for record in records {
-                    if let imagePath = record.imagePath {
-                        fileStorage.delete(relativePath: imagePath)
-                    }
-                    if let binaryPath = record.binaryPath {
-                        fileStorage.delete(relativePath: binaryPath)
-                    }
-                    if let thumbnailPath = record.thumbnailPath {
-                        fileStorage.delete(relativePath: thumbnailPath)
-                    }
-                    if let pasteboardPath = record.pasteboardPath {
-                        fileStorage.delete(relativePath: pasteboardPath)
-                    }
+                    deleteFiles(for: record)
                 }
                 return records.count
             } catch {
                 Logger.error("Cleanup failed: \(error)")
+                return 0
+            }
+        }
+    }
+
+    func deleteClip(id: UUID) -> Bool {
+        queue.sync {
+            do {
+                guard let record = try sqlite.deleteClip(id: id.uuidString) else {
+                    return false
+                }
+
+                deleteFiles(for: record)
+                return true
+            } catch {
+                Logger.error("Delete clip failed: \(error)")
+                return false
+            }
+        }
+    }
+
+    func deleteAllClips() -> Int {
+        queue.sync {
+            do {
+                let records = try sqlite.deleteAllClips()
+                for record in records {
+                    deleteFiles(for: record)
+                }
+                return records.count
+            } catch {
+                Logger.error("Delete all clips failed: \(error)")
                 return 0
             }
         }
@@ -333,5 +353,20 @@ final class HistoryStore: @unchecked Sendable {
         }
 
         return "\(firstName) +\(names.count - 1) files"
+    }
+
+    private func deleteFiles(for record: CleanupRecord) {
+        if let imagePath = record.imagePath {
+            fileStorage.delete(relativePath: imagePath)
+        }
+        if let binaryPath = record.binaryPath {
+            fileStorage.delete(relativePath: binaryPath)
+        }
+        if let thumbnailPath = record.thumbnailPath {
+            fileStorage.delete(relativePath: thumbnailPath)
+        }
+        if let pasteboardPath = record.pasteboardPath {
+            fileStorage.delete(relativePath: pasteboardPath)
+        }
     }
 }

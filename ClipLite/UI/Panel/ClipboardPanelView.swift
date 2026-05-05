@@ -12,6 +12,7 @@ struct ClipboardPanelView: View {
 
     @ObservedObject var viewModel: ClipboardPanelViewModel
     let onConfirmSelection: () -> Void
+    let onDeleteItem: (ClipItem) -> Void
     @FocusState private var isSearchFieldFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredItemID: UUID?
@@ -163,6 +164,11 @@ struct ClipboardPanelView: View {
             viewModel.select(index: index)
             onConfirmSelection()
         })
+        .contextMenu {
+            Button("Delete") {
+                onDeleteItem(item)
+            }
+        }
     }
 
     @ViewBuilder

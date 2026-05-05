@@ -256,6 +256,37 @@ final class SQLiteManager {
         return targets
     }
 
+    func deleteClip(id: String) throws -> CleanupRecord? {
+        let records = try fetchCleanupRecords(sql: """
+            SELECT id, image_path, binary_path, thumbnail_path, pasteboard_path
+            FROM clip_history
+            WHERE id = ?;
+            """, bind: { statement in
+            bindText(statement, index: 1, value: id)
+        })
+
+        guard let record = records.first else {
+            return nil
+        }
+
+        try deleteRecords(ids: [id])
+        return record
+    }
+
+    func deleteAllClips() throws -> [CleanupRecord] {
+        let records = try fetchCleanupRecords(sql: """
+            SELECT id, image_path, binary_path, thumbnail_path, pasteboard_path
+            FROM clip_history;
+            """, bind: { _ in })
+
+        guard !records.isEmpty else {
+            return []
+        }
+
+        try execute("DELETE FROM clip_history;")
+        return records
+    }
+
     private func fetchCleanupRecords(sql: String, bind: (OpaquePointer?) -> Void) throws -> [CleanupRecord] {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
@@ -284,6 +315,30 @@ final class SQLiteManager {
         }
 
         return results
+    }
+
+    private func deleteRecords(ids: [String]) throws {
+        guard !ids.isEmpty else {
+            return
+        }
+
+        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        let sql = "DELETE FROM clip_history WHERE id IN (\(placeholders));"
+
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw SQLiteError.prepareStatement(lastErrorMessage())
+        }
+
+        for (index, id) in ids.enumerated() {
+            bindText(statement, index: Int32(index + 1), value: id)
+        }
+
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw SQLiteError.execute(lastErrorMessage())
+        }
     }
 
     private func migrateMissingColumnsIfNeeded() throws {
