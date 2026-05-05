@@ -3,18 +3,29 @@ import ApplicationServices
 import Foundation
 
 /// Resolves the currently focused input-like element frame (if available) for panel anchoring.
+///
+/// Anchoring is a nice-to-have — it never asks the user for Accessibility permission. When
+/// permission is missing the locator silently returns nil and the panel falls back to a
+/// top-centered frame. The permission prompt is reserved for actions the user explicitly
+/// triggers (auto-paste).
 final class InputAnchorLocator {
     private let permissionService: AccessibilityPermissionService
-    private var hasPromptedForPermission = false
+    private var hasLoggedMissingPermission = false
 
     init(permissionService: AccessibilityPermissionService) {
         self.permissionService = permissionService
     }
 
     func focusedElementFrameInScreen() -> NSRect? {
-        guard ensureAccessibilityPermission() else {
+        guard permissionService.isTrusted(prompt: false) else {
+            if !hasLoggedMissingPermission {
+                hasLoggedMissingPermission = true
+                Logger.debug("Accessibility permission missing; panel anchor falls back to default position.")
+            }
             return nil
         }
+
+        hasLoggedMissingPermission = false
 
         if let appElement = frontmostApplicationElement(),
            let frame = focusedElementOrWindowFrame(from: appElement) {
@@ -33,20 +44,6 @@ final class InputAnchorLocator {
         }
 
         return nil
-    }
-
-    private func ensureAccessibilityPermission() -> Bool {
-        if permissionService.isTrusted(prompt: false) {
-            return true
-        }
-
-        if !hasPromptedForPermission {
-            hasPromptedForPermission = true
-            _ = permissionService.isTrusted(prompt: true)
-            Logger.warning("Accessibility permission missing; panel anchor falls back to default position.")
-        }
-
-        return false
     }
 
     private func frontmostApplicationElement() -> AXUIElement? {
