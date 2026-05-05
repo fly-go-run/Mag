@@ -289,9 +289,12 @@ struct ClipboardPanelView: View {
             Text("No Clipboard History")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(adaptive(Color.white.opacity(0.85), Color.black.opacity(0.86)))
-            Text("Copy text, PDF, file, or image, then press your global hotkey")
+            Text("Copy text, PDF, file, or image, then press \(viewModel.hotkeyDisplayName)")
                 .font(.system(size: 12.5))
                 .foregroundStyle(adaptive(Color.white.opacity(0.55), Color.black.opacity(0.56)))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .padding(.horizontal, 24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

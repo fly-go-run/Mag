@@ -121,6 +121,14 @@ final class ClipboardPanelViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.previewedItemID)
     }
 
+    func test_updateHotkeyDisplayName_StoresDisplayNameForEmptyState() {
+        let viewModel = ClipboardPanelViewModel()
+
+        viewModel.updateHotkeyDisplayName("Command + Shift + V")
+
+        XCTAssertEqual(viewModel.hotkeyDisplayName, "Command + Shift + V")
+    }
+
     private func makeTextItem(text: String) -> ClipItem {
         makeItem(type: .text, preview: text, textContent: text)
     }
