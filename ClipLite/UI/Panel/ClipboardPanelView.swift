@@ -367,13 +367,16 @@ struct ClipboardPanelView: View {
     private func textDetailBubble(for item: ClipItem) -> some View {
         bubbleContainer {
             VStack(alignment: .leading, spacing: 7) {
-                Text(detailTitle(for: item))
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(adaptive(Color.white, Color.black.opacity(0.88)))
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(12)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                ScrollView {
+                    Text(detailTitle(for: item))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(adaptive(Color.white, Color.black.opacity(0.88)))
+                        .multilineTextAlignment(.leading)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 242, alignment: .top)
 
                 Text(detailSubtitle(for: item))
                     .font(.system(size: 11.5, weight: .medium))
