@@ -52,6 +52,27 @@ enum AppPaths {
         return thumbs
     }
 
+    static func payloadsRootDirectory() throws -> URL {
+        let root = try clipLiteRootDirectory()
+        let payloads = root.appendingPathComponent("Payloads", isDirectory: true)
+        try FileManager.default.createDirectory(at: payloads, withIntermediateDirectories: true)
+        return payloads
+    }
+
+    static func originalPayloadsDirectory() throws -> URL {
+        let payloads = try payloadsRootDirectory()
+        let originals = payloads.appendingPathComponent("originals", isDirectory: true)
+        try FileManager.default.createDirectory(at: originals, withIntermediateDirectories: true)
+        return originals
+    }
+
+    static func pasteboardArchivesDirectory() throws -> URL {
+        let payloads = try payloadsRootDirectory()
+        let archives = payloads.appendingPathComponent("pasteboard-archives", isDirectory: true)
+        try FileManager.default.createDirectory(at: archives, withIntermediateDirectories: true)
+        return archives
+    }
+
     static func makeRelativePath(from absoluteURL: URL) throws -> String {
         let root = try normalizedRootDirectory()
         let absolute = try validatedPathUnderRoot(absoluteURL, root: root)

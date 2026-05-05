@@ -1,0 +1,218 @@
+import AppKit
+import Foundation
+import XCTest
+@testable import ClipLite
+
+@MainActor
+final class ClipboardArchivePipelineTests: XCTestCase {
+    func test_parse_WhenPasteboardContainsTextAndPDF_PrefersTextAndPreservesPDFArchive() throws {
+        let pdfData = makePDFData()
+        let item = NSPasteboardItem()
+        XCTAssertTrue(item.setString("hello from pdf", forType: .string))
+        XCTAssertTrue(item.setData(pdfData, forType: .pdf))
+
+        let parser = ClipboardParser()
+        let pasteboard = MockClipboardReadingPasteboard(items: [item])
+
+        guard case .text(let payload) = parser.parse(from: pasteboard) else {
+            XCTFail("Expected text payload")
+            return
+        }
+
+        XCTAssertEqual(payload.text, "hello from pdf")
+        XCTAssertEqual(payload.archive.firstData(matching: PasteboardArchive.pdfTypes), pdfData)
+    }
+
+    func test_parse_WhenPasteboardContainsFileURLs_ReturnsFilePayload() {
+        let firstURL = URL(fileURLWithPath: "/tmp/archive-pipeline-first.pdf")
+        let secondURL = URL(fileURLWithPath: "/tmp/archive-pipeline-second.txt")
+        let firstItem = NSPasteboardItem()
+        let secondItem = NSPasteboardItem()
+
+        XCTAssertTrue(firstItem.setString(firstURL.absoluteString, forType: .fileURL))
+        XCTAssertTrue(secondItem.setString(secondURL.absoluteString, forType: .fileURL))
+
+        let parser = ClipboardParser()
+        let pasteboard = MockClipboardReadingPasteboard(items: [firstItem, secondItem])
+
+        guard case .file(let payload) = parser.parse(from: pasteboard) else {
+            XCTFail("Expected file payload")
+            return
+        }
+
+        XCTAssertEqual(payload.fileURLs, [firstURL, secondURL])
+    }
+
+    func test_writeToPasteboard_WhenArchiveExists_RestoresOriginalRepresentations() throws {
+        let pdfData = makePDFData()
+        let item = NSPasteboardItem()
+        XCTAssertTrue(item.setString("hello from pdf", forType: .string))
+        XCTAssertTrue(item.setData(pdfData, forType: .pdf))
+
+        let archive = try makeArchive(from: [item])
+        let archiveURL = try persistArchive(archive)
+        defer { try? FileManager.default.removeItem(at: archiveURL) }
+
+        let clipItem = ClipItem(
+            type: .text,
+            hashValue: Hashing.sha256("hello from pdf"),
+            textContent: "hello from pdf",
+            textPreview: "hello from pdf",
+            pasteboardPath: try AppPaths.makeRelativePath(from: archiveURL)
+        )
+
+        let pasteboard = MockClipboardWritingPasteboard()
+        let executor = PasteExecutor(
+            permissionService: AccessibilityPermissionService(),
+            pasteboard: pasteboard
+        )
+
+        XCTAssertTrue(executor.writeToPasteboard(item: clipItem))
+        XCTAssertEqual(pasteboard.writtenItems.count, 1)
+        XCTAssertEqual(pasteboard.stringValue(forType: .string, at: 0), "hello from pdf")
+        XCTAssertEqual(pasteboard.dataValue(forType: .pdf, at: 0), pdfData)
+    }
+
+    func test_writeToPasteboard_WhenFileArchiveExists_WritesFileURLItems() throws {
+        let firstURL = URL(fileURLWithPath: "/tmp/archive-write-first.pdf")
+        let secondURL = URL(fileURLWithPath: "/tmp/archive-write-second.txt")
+        let firstItem = NSPasteboardItem()
+        let secondItem = NSPasteboardItem()
+
+        XCTAssertTrue(firstItem.setString(firstURL.absoluteString, forType: .fileURL))
+        XCTAssertTrue(secondItem.setString(secondURL.absoluteString, forType: .fileURL))
+
+        let archive = try makeArchive(from: [firstItem, secondItem])
+        let archiveURL = try persistArchive(archive)
+        defer { try? FileManager.default.removeItem(at: archiveURL) }
+
+        let clipItem = ClipItem(
+            type: .file,
+            hashValue: Hashing.sha256("files"),
+            textContent: ClipItem.encodeFileURLs([firstURL, secondURL]),
+            textPreview: "archive-write-first.pdf +1 files",
+            pasteboardPath: try AppPaths.makeRelativePath(from: archiveURL)
+        )
+
+        let pasteboard = MockClipboardWritingPasteboard()
+        let executor = PasteExecutor(
+            permissionService: AccessibilityPermissionService(),
+            pasteboard: pasteboard
+        )
+
+        XCTAssertTrue(executor.writeToPasteboard(item: clipItem))
+        XCTAssertEqual(pasteboard.writtenItems.count, 2)
+        XCTAssertEqual(pasteboard.stringValue(forType: .fileURL, at: 0), firstURL.absoluteString)
+        XCTAssertEqual(pasteboard.stringValue(forType: .fileURL, at: 1), secondURL.absoluteString)
+    }
+
+    private func makeArchive(from items: [NSPasteboardItem]) throws -> PasteboardArchive {
+        let archivedItems = items.compactMap(ArchivedPasteboardItem.init(pasteboardItem:))
+        XCTAssertEqual(archivedItems.count, items.count)
+        return PasteboardArchive(items: archivedItems)
+    }
+
+    private func persistArchive(_ archive: PasteboardArchive) throws -> URL {
+        let archiveURL = try AppPaths.pasteboardArchivesDirectory()
+            .appendingPathComponent("ClipboardArchivePipelineTests-\(UUID().uuidString).json")
+        try archive.encodedData().write(to: archiveURL, options: .atomic)
+        return archiveURL
+    }
+
+    private func makePDFData() -> Data {
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 60))
+        return view.dataWithPDF(inside: view.bounds)
+    }
+}
+
+private final class MockClipboardReadingPasteboard: ClipboardReadingPasteboard {
+    let pasteboardItems: [NSPasteboardItem]?
+    let types: [NSPasteboard.PasteboardType]? = nil
+
+    init(items: [NSPasteboardItem]) {
+        self.pasteboardItems = items
+    }
+
+    func data(forType dataType: NSPasteboard.PasteboardType) -> Data? {
+        nil
+    }
+
+    func string(forType dataType: NSPasteboard.PasteboardType) -> String? {
+        nil
+    }
+
+    func propertyList(forType dataType: NSPasteboard.PasteboardType) -> Any? {
+        nil
+    }
+}
+
+private final class MockClipboardWritingPasteboard: ClipboardWritingPasteboard {
+    private(set) var changeCount = 0
+    private(set) var writtenItems: [NSPasteboardItem] = []
+    private(set) var declaredTypes: [NSPasteboard.PasteboardType] = []
+
+    @discardableResult
+    func clearContents() -> Int {
+        writtenItems = []
+        declaredTypes = []
+        changeCount += 1
+        return changeCount
+    }
+
+    @discardableResult
+    func declareTypes(_ newTypes: [NSPasteboard.PasteboardType], owner newOwner: Any?) -> Int {
+        declaredTypes = newTypes
+        changeCount += 1
+        return changeCount
+    }
+
+    @discardableResult
+    func setString(_ string: String, forType dataType: NSPasteboard.PasteboardType) -> Bool {
+        let item = NSPasteboardItem()
+        let success = item.setString(string, forType: dataType)
+        if success {
+            writtenItems = [item]
+            changeCount += 1
+        }
+        return success
+    }
+
+    @discardableResult
+    func setData(_ data: Data?, forType dataType: NSPasteboard.PasteboardType) -> Bool {
+        guard let data else {
+            return false
+        }
+
+        let item = NSPasteboardItem()
+        let success = item.setData(data, forType: dataType)
+        if success {
+            writtenItems = [item]
+            changeCount += 1
+        }
+        return success
+    }
+
+    func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool {
+        let items = objects.compactMap { $0 as? NSPasteboardItem }
+        guard items.count == objects.count else {
+            return false
+        }
+        writtenItems = items
+        changeCount += 1
+        return true
+    }
+
+    func stringValue(forType type: NSPasteboard.PasteboardType, at index: Int) -> String? {
+        guard writtenItems.indices.contains(index) else {
+            return nil
+        }
+        return writtenItems[index].string(forType: type)
+    }
+
+    func dataValue(forType type: NSPasteboard.PasteboardType, at index: Int) -> Data? {
+        guard writtenItems.indices.contains(index) else {
+            return nil
+        }
+        return writtenItems[index].data(forType: type)
+    }
+}

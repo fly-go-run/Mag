@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import XCTest
 @testable import ClipLite
@@ -17,13 +18,13 @@ final class ClipboardMonitorTests: XCTestCase {
                     return .ignored("Unexpected payload type")
                 }
 
-                savedState.append(text)
+                savedState.append(text.text)
 
                 let item = ClipItem(
                     type: .text,
-                    hashValue: Hashing.sha256(text + UUID().uuidString),
-                    textContent: text,
-                    textPreview: text
+                    hashValue: Hashing.sha256(text.text + UUID().uuidString),
+                    textContent: text.text,
+                    textPreview: text.text
                 )
                 return .inserted(item)
             },
@@ -31,7 +32,7 @@ final class ClipboardMonitorTests: XCTestCase {
             burstPollingInterval: 0.01,
             burstPollIterations: 40
         )
-        monitor.settingsProvider = { .default }
+        monitor.settingsProvider = { AppSettings.default }
         monitor.start()
         defer { monitor.stop() }
 
@@ -72,7 +73,12 @@ private final class MockClipboardSource: ClipboardChangeSource {
         lock.lock()
         defer { lock.unlock() }
         internalChangeCount += 1
-        internalPayload = .text(text)
+        let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString(text, forType: .string)
+        let archivedItem = ArchivedPasteboardItem(pasteboardItem: pasteboardItem)
+        internalPayload = archivedItem.map {
+            .text(ClipboardTextPayload(text: text, archive: PasteboardArchive(items: [$0])))
+        }
     }
 }
 

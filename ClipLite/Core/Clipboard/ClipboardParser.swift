@@ -1,64 +1,142 @@
 import AppKit
 import Foundation
 
+struct ClipboardTextPayload: Sendable {
+    let text: String
+    let archive: PasteboardArchive
+}
+
 struct ClipboardImagePayload: Sendable {
     let data: Data
     let width: Int
     let height: Int
+    let format: ClipboardImageFormat
+    let archive: PasteboardArchive
+}
+
+struct ClipboardPDFPayload: Sendable {
+    let data: Data
+    let width: Int
+    let height: Int
+    let archive: PasteboardArchive
+}
+
+struct ClipboardFilePayload: Sendable {
+    let fileURLs: [URL]
+    let archive: PasteboardArchive
 }
 
 enum ClipboardPayload: Sendable {
-    case text(String)
+    case text(ClipboardTextPayload)
     case image(ClipboardImagePayload)
+    case pdf(ClipboardPDFPayload)
+    case file(ClipboardFilePayload)
 }
 
 struct ClipboardParser {
-    func parse(from pasteboard: NSPasteboard) -> ClipboardPayload? {
-        if let image = parseImage(from: pasteboard) {
-            return .image(image)
+    func parse(from pasteboard: some ClipboardReadingPasteboard) -> ClipboardPayload? {
+        guard let archive = PasteboardArchive.capture(from: pasteboard) else {
+            return nil
         }
 
-        if let text = pasteboard.string(forType: .string) {
-            return .text(text)
+        if let filePayload = parseFileURLs(from: archive) {
+            return .file(filePayload)
+        }
+
+        if let text = archive.plainText {
+            return .text(ClipboardTextPayload(text: text, archive: archive))
+        }
+
+        if let pdfPayload = parsePDF(from: archive) {
+            return .pdf(pdfPayload)
+        }
+
+        if let imagePayload = parseImage(from: archive) {
+            return .image(imagePayload)
         }
 
         return nil
     }
 
-    private func parseImage(from pasteboard: NSPasteboard) -> ClipboardImagePayload? {
-        if let pngData = pasteboard.data(forType: .png),
+    private func parseFileURLs(from archive: PasteboardArchive) -> ClipboardFilePayload? {
+        let fileURLs = archive.fileURLs
+        guard !fileURLs.isEmpty else {
+            return nil
+        }
+
+        return ClipboardFilePayload(fileURLs: fileURLs, archive: archive)
+    }
+
+    private func parsePDF(from archive: PasteboardArchive) -> ClipboardPDFPayload? {
+        guard let pdfData = archive.firstData(matching: PasteboardArchive.pdfTypes),
+              let image = NSImage(data: pdfData) else {
+            return nil
+        }
+
+        let size = pixelSize(for: image)
+        return ClipboardPDFPayload(
+            data: pdfData,
+            width: size.width,
+            height: size.height,
+            archive: archive
+        )
+    }
+
+    private func parseImage(from archive: PasteboardArchive) -> ClipboardImagePayload? {
+        if let pngData = archive.firstData(matching: [.png]),
            let image = NSImage(data: pngData) {
-            return payload(from: image, fallbackData: pngData)
+            return payload(from: image, data: pngData, format: .png, archive: archive)
         }
 
-        if let tiffData = pasteboard.data(forType: .tiff),
+        if let tiffData = archive.firstData(matching: [.tiff]),
            let image = NSImage(data: tiffData) {
-            return payload(from: image, fallbackData: tiffData)
+            return payload(from: image, data: tiffData, format: .tiff, archive: archive)
         }
 
-        if let image = NSImage(pasteboard: pasteboard),
-           let tiffData = image.tiffRepresentation {
-            return payload(from: image, fallbackData: tiffData)
+        let excludedTypes = Set(PasteboardArchive.pdfTypes.map(\.rawValue))
+            .union(PasteboardArchive.fileURLTypes.map(\.rawValue))
+            .union(PasteboardArchive.plainTextTypes.map(\.rawValue))
+
+        for representation in archive.imageRepresentations(excluding: excludedTypes) {
+            guard let data = representation.dataValue,
+                  let image = NSImage(data: data) else {
+                continue
+            }
+
+            if let format = ClipboardImageFormat.detect(from: data) {
+                return payload(from: image, data: data, format: format, archive: archive)
+            }
+
+            if let tiffData = image.tiffRepresentation {
+                return payload(from: image, data: tiffData, format: .tiff, archive: archive)
+            }
         }
 
         return nil
     }
 
-    private func payload(from image: NSImage, fallbackData: Data) -> ClipboardImagePayload? {
+    private func payload(
+        from image: NSImage,
+        data: Data,
+        format: ClipboardImageFormat,
+        archive: PasteboardArchive
+    ) -> ClipboardImagePayload? {
+        let size = pixelSize(for: image)
+
+        return ClipboardImagePayload(
+            data: data,
+            width: size.width,
+            height: size.height,
+            format: format,
+            archive: archive
+        )
+    }
+
+    private func pixelSize(for image: NSImage) -> (width: Int, height: Int) {
         let size = image.size
         let width = Int(max(1, round(size.width)))
         let height = Int(max(1, round(size.height)))
-
-        let encodedData: Data
-        if let tiff = image.tiffRepresentation,
-           let rep = NSBitmapImageRep(data: tiff),
-           let png = rep.representation(using: .png, properties: [:]) {
-            encodedData = png
-        } else {
-            encodedData = fallbackData
-        }
-
-        return ClipboardImagePayload(data: encodedData, width: width, height: height)
+        return (width, height)
     }
 
     static func normalizeText(_ text: String) -> String {

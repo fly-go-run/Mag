@@ -37,12 +37,32 @@ final class ClipboardMonitor: NSObject {
             savePayload: { payload, settings in
                 switch payload {
                 case .text(let text):
-                    return historyStore.saveTextClip(text, settings: settings)
+                    return historyStore.saveTextClip(
+                        text.text,
+                        archive: text.archive,
+                        settings: settings
+                    )
                 case .image(let image):
                     return historyStore.saveImageClip(
                         data: image.data,
                         width: image.width,
                         height: image.height,
+                        format: image.format,
+                        archive: image.archive,
+                        settings: settings
+                    )
+                case .pdf(let pdf):
+                    return historyStore.savePDFClip(
+                        data: pdf.data,
+                        width: pdf.width,
+                        height: pdf.height,
+                        archive: pdf.archive,
+                        settings: settings
+                    )
+                case .file(let file):
+                    return historyStore.saveFileClip(
+                        fileURLs: file.fileURLs,
+                        archive: file.archive,
                         settings: settings
                     )
                 }
