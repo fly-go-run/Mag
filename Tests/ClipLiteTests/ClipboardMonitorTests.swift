@@ -13,16 +13,21 @@ final class ClipboardMonitorTests: XCTestCase {
             parsePayload: {
                 source.currentPayload
             },
-            savePayload: { payload, _ in
+            sourceAppProvider: {
+                ClipSourceApp(bundleIdentifier: "com.example.Source", localizedName: "Source")
+            },
+            savePayload: { payload, _, sourceApp in
                 guard case .text(let text) = payload else {
                     return .ignored("Unexpected payload type")
                 }
 
                 savedState.append(text.text)
+                savedState.appendSource(sourceApp?.localizedName)
 
                 let item = ClipItem(
                     type: .text,
                     hashValue: Hashing.sha256(text.text + UUID().uuidString),
+                    sourceApp: sourceApp,
                     textContent: text.text,
                     textPreview: text.text
                 )
@@ -49,6 +54,7 @@ final class ClipboardMonitorTests: XCTestCase {
         }
 
         XCTAssertEqual(savedState.snapshot(), ["A", "B", "C"])
+        XCTAssertEqual(savedState.sourceSnapshot(), ["Source", "Source", "Source"])
     }
 }
 
@@ -85,6 +91,7 @@ private final class MockClipboardSource: ClipboardChangeSource {
 private final class SavedTextState: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String] = []
+    private var sources: [String?] = []
 
     var count: Int {
         lock.lock()
@@ -98,9 +105,21 @@ private final class SavedTextState: @unchecked Sendable {
         lock.unlock()
     }
 
+    func appendSource(_ value: String?) {
+        lock.lock()
+        sources.append(value)
+        lock.unlock()
+    }
+
     func snapshot() -> [String] {
         lock.lock()
         defer { lock.unlock() }
         return values
+    }
+
+    func sourceSnapshot() -> [String?] {
+        lock.lock()
+        defer { lock.unlock() }
+        return sources
     }
 }

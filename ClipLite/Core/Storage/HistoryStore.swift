@@ -35,7 +35,11 @@ final class HistoryStore: @unchecked Sendable {
         self.thumbnailGenerator = thumbnailGenerator
     }
 
-    func saveTextClip(_ rawText: String, settings: AppSettings) -> SaveClipResult {
+    func saveTextClip(
+        _ rawText: String,
+        settings: AppSettings,
+        sourceApp: ClipSourceApp? = nil
+    ) -> SaveClipResult {
         let pasteboardItem = NSPasteboardItem()
         pasteboardItem.setString(rawText, forType: .string)
 
@@ -46,14 +50,16 @@ final class HistoryStore: @unchecked Sendable {
         return saveTextClip(
             rawText,
             archive: PasteboardArchive(items: [archivedItem]),
-            settings: settings
+            settings: settings,
+            sourceApp: sourceApp
         )
     }
 
     func saveTextClip(
         _ rawText: String,
         archive: PasteboardArchive,
-        settings: AppSettings
+        settings: AppSettings,
+        sourceApp: ClipSourceApp? = nil
     ) -> SaveClipResult {
         queue.sync {
             let normalized = ClipboardParser.normalizeText(rawText)
@@ -79,6 +85,7 @@ final class HistoryStore: @unchecked Sendable {
                     id: clipID,
                     type: .text,
                     hashValue: hash,
+                    sourceApp: sourceApp,
                     textContent: normalized,
                     textPreview: ClipboardParser.makePreview(normalized),
                     pasteboardPath: pasteboardRelativePath
@@ -103,7 +110,8 @@ final class HistoryStore: @unchecked Sendable {
         height: Int,
         format: ClipboardImageFormat,
         archive: PasteboardArchive,
-        settings: AppSettings
+        settings: AppSettings,
+        sourceApp: ClipSourceApp? = nil
     ) -> SaveClipResult {
         queue.sync {
             do {
@@ -138,6 +146,7 @@ final class HistoryStore: @unchecked Sendable {
                     id: clipID,
                     type: .image,
                     hashValue: hash,
+                    sourceApp: sourceApp,
                     textContent: nil,
                     textPreview: preview,
                     imagePath: originalRelativePath,
@@ -170,7 +179,8 @@ final class HistoryStore: @unchecked Sendable {
         width: Int,
         height: Int,
         archive: PasteboardArchive,
-        settings: AppSettings
+        settings: AppSettings,
+        sourceApp: ClipSourceApp? = nil
     ) -> SaveClipResult {
         queue.sync {
             do {
@@ -204,6 +214,7 @@ final class HistoryStore: @unchecked Sendable {
                     id: clipID,
                     type: .pdf,
                     hashValue: hash,
+                    sourceApp: sourceApp,
                     textContent: nil,
                     textPreview: "PDF \(width)x\(height)",
                     binaryPath: binaryRelativePath,
@@ -234,7 +245,8 @@ final class HistoryStore: @unchecked Sendable {
     func saveFileClip(
         fileURLs: [URL],
         archive: PasteboardArchive,
-        settings: AppSettings
+        settings: AppSettings,
+        sourceApp: ClipSourceApp? = nil
     ) -> SaveClipResult {
         queue.sync {
             let normalizedURLs = fileURLs.map(\.standardizedFileURL)
@@ -262,6 +274,7 @@ final class HistoryStore: @unchecked Sendable {
                     id: clipID,
                     type: .file,
                     hashValue: hash,
+                    sourceApp: sourceApp,
                     textContent: encodedURLs,
                     textPreview: filePreview(for: normalizedURLs),
                     pasteboardPath: pasteboardRelativePath

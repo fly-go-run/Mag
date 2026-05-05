@@ -60,6 +60,28 @@ final class HistoryStoreIntegrationTests: XCTestCase {
         XCTAssertEqual(items[0].textContent, "duplicate")
     }
 
+    func test_saveTextClip_WithSourceApp_PersistsSourceMetadata() throws {
+        let store = try makeStore()
+        let settings = settings(ignoreConsecutiveDuplicates: false, ignoreWhitespaceText: true)
+        let sourceApp = ClipSourceApp(
+            bundleIdentifier: "com.apple.Safari",
+            localizedName: "Safari"
+        )
+
+        guard case .inserted = store.saveTextClip(
+            "from safari",
+            settings: settings,
+            sourceApp: sourceApp
+        ) else {
+            XCTFail("Expected insert to succeed")
+            return
+        }
+
+        let items = store.fetchRecent(limit: 10)
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items[0].sourceApp, sourceApp)
+    }
+
     func test_cleanup_WhenMaxItemCountExceeded_DeletesOverflow() throws {
         let store = try makeStore()
         let settings = settings(ignoreConsecutiveDuplicates: false, ignoreWhitespaceText: true)
