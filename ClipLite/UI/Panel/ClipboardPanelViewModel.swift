@@ -8,6 +8,8 @@ final class ClipboardPanelViewModel: ObservableObject {
         case all
         case text
         case image
+        case pdf
+        case file
 
         func matches(_ item: ClipItem) -> Bool {
             switch self {
@@ -17,6 +19,10 @@ final class ClipboardPanelViewModel: ObservableObject {
                 return item.type == .text
             case .image:
                 return item.type == .image
+            case .pdf:
+                return item.type == .pdf
+            case .file:
+                return item.type == .file
             }
         }
     }
@@ -156,13 +162,34 @@ final class ClipboardPanelViewModel: ObservableObject {
         applyFilter(keepCurrentSelection: false)
     }
 
-    func setFilter(_ filter: ItemFilter) {
+    func activateSearch(withInitialText text: String) {
+        enterSearchMode()
+        updateSearchText(searchText + text)
+        searchFocusTick &+= 1
+    }
+
+    @discardableResult
+    func setFilter(_ filter: ItemFilter) -> Bool {
         guard filter != activeFilter else {
-            return
+            return false
         }
 
         activeFilter = filter
         applyFilter(keepCurrentSelection: false)
+        notifyPresentationReset()
+        return true
+    }
+
+    func cycleFilter(forward: Bool) {
+        let filters = ItemFilter.allCases
+        guard let currentIndex = filters.firstIndex(of: activeFilter) else {
+            _ = setFilter(.all)
+            return
+        }
+
+        let offset = forward ? 1 : -1
+        let nextIndex = (currentIndex + offset + filters.count) % filters.count
+        _ = setFilter(filters[nextIndex])
     }
 
     func activateSearchFromShortcut() {

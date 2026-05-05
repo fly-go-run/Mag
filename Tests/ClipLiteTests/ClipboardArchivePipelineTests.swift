@@ -43,6 +43,27 @@ final class ClipboardArchivePipelineTests: XCTestCase {
         XCTAssertEqual(payload.fileURLs, [firstURL, secondURL])
     }
 
+    func test_parse_WhenPasteboardContainsIgnoredPrivacyMarker_ReturnsNil() {
+        let item = NSPasteboardItem()
+        XCTAssertTrue(item.setString("secret", forType: .string))
+        XCTAssertTrue(item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")))
+
+        let parser = ClipboardParser()
+        let pasteboard = MockClipboardReadingPasteboard(items: [item])
+
+        XCTAssertNil(parser.parse(from: pasteboard))
+    }
+
+    func test_parse_WhenTopLevelPasteboardContainsIgnoredPrivacyMarker_ReturnsNil() {
+        let markerType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+        let pasteboard = MockClipboardReadingPasteboard(
+            topLevelTypes: [.string, markerType],
+            strings: [.string: "temporary"]
+        )
+
+        XCTAssertNil(ClipboardParser().parse(from: pasteboard))
+    }
+
     func test_writeToPasteboard_WhenArchiveExists_RestoresOriginalRepresentations() throws {
         let pdfData = makePDFData()
         let item = NSPasteboardItem()
@@ -127,18 +148,39 @@ final class ClipboardArchivePipelineTests: XCTestCase {
 
 private final class MockClipboardReadingPasteboard: ClipboardReadingPasteboard {
     let pasteboardItems: [NSPasteboardItem]?
-    let types: [NSPasteboard.PasteboardType]? = nil
+    let types: [NSPasteboard.PasteboardType]?
+    private let dataByType: [NSPasteboard.PasteboardType: Data]
+    private let stringsByType: [NSPasteboard.PasteboardType: String]
 
-    init(items: [NSPasteboardItem]) {
+    init(
+        items: [NSPasteboardItem],
+        topLevelTypes: [NSPasteboard.PasteboardType]? = nil,
+        data: [NSPasteboard.PasteboardType: Data] = [:],
+        strings: [NSPasteboard.PasteboardType: String] = [:]
+    ) {
         self.pasteboardItems = items
+        self.types = topLevelTypes
+        self.dataByType = data
+        self.stringsByType = strings
+    }
+
+    init(
+        topLevelTypes: [NSPasteboard.PasteboardType],
+        data: [NSPasteboard.PasteboardType: Data] = [:],
+        strings: [NSPasteboard.PasteboardType: String] = [:]
+    ) {
+        self.pasteboardItems = nil
+        self.types = topLevelTypes
+        self.dataByType = data
+        self.stringsByType = strings
     }
 
     func data(forType dataType: NSPasteboard.PasteboardType) -> Data? {
-        nil
+        dataByType[dataType]
     }
 
     func string(forType dataType: NSPasteboard.PasteboardType) -> String? {
-        nil
+        stringsByType[dataType]
     }
 
     func propertyList(forType dataType: NSPasteboard.PasteboardType) -> Any? {

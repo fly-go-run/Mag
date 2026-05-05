@@ -10,8 +10,11 @@ final class PanelKeyEventRouter {
     private let onConfirm: () -> Void
     private let onSelectByNumber: (Int) -> Bool
     private let onSearchTrigger: () -> Bool
+    private let onTypeToSearch: (String) -> Bool
+    private let onCycleFilter: (Bool) -> Bool
     private let onTogglePreview: () -> Bool
     private let onEscape: () -> Void
+    private let isSearchFieldFocused: () -> Bool
 
     init(
         onMoveUp: @escaping () -> Void,
@@ -19,16 +22,22 @@ final class PanelKeyEventRouter {
         onConfirm: @escaping () -> Void,
         onSelectByNumber: @escaping (Int) -> Bool,
         onSearchTrigger: @escaping () -> Bool,
+        onTypeToSearch: @escaping (String) -> Bool,
+        onCycleFilter: @escaping (Bool) -> Bool,
         onTogglePreview: @escaping () -> Bool,
-        onEscape: @escaping () -> Void
+        onEscape: @escaping () -> Void,
+        isSearchFieldFocused: @escaping () -> Bool
     ) {
         self.onMoveUp = onMoveUp
         self.onMoveDown = onMoveDown
         self.onConfirm = onConfirm
         self.onSelectByNumber = onSelectByNumber
         self.onSearchTrigger = onSearchTrigger
+        self.onTypeToSearch = onTypeToSearch
+        self.onCycleFilter = onCycleFilter
         self.onTogglePreview = onTogglePreview
         self.onEscape = onEscape
+        self.isSearchFieldFocused = isSearchFieldFocused
     }
 
     func start() {
@@ -50,7 +59,15 @@ final class PanelKeyEventRouter {
             return true
         }
 
+        if handleFilterCycling(event: event) {
+            return true
+        }
+
         if handleNumericSelection(event: event) {
+            return true
+        }
+
+        if handleTypeToSearch(event: event) {
             return true
         }
 
@@ -75,10 +92,6 @@ final class PanelKeyEventRouter {
     }
 
     private func handleNumericSelection(event: NSEvent) -> Bool {
-        if !event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
-            return false
-        }
-
         guard
             let chars = event.charactersIgnoringModifiers,
             chars.count == 1,
@@ -89,7 +102,56 @@ final class PanelKeyEventRouter {
             return false
         }
 
-        return onSelectByNumber(number)
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if modifiers.isEmpty {
+            return isSearchFieldFocused() ? false : onSelectByNumber(number)
+        }
+
+        if modifiers == [.command], isSearchFieldFocused() {
+            return onSelectByNumber(number)
+        }
+
+        return false
+    }
+
+    private func handleFilterCycling(event: NSEvent) -> Bool {
+        guard Int(event.keyCode) == 48 else {
+            return false
+        }
+
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        guard modifiers.isEmpty || modifiers == [.shift] else {
+            return false
+        }
+
+        return onCycleFilter(!modifiers.contains(.shift))
+    }
+
+    private func handleTypeToSearch(event: NSEvent) -> Bool {
+        guard !isSearchFieldFocused() else {
+            return false
+        }
+
+        if !event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            return false
+        }
+
+        guard let chars = event.characters, isSearchableText(chars) else {
+            return false
+        }
+
+        return onTypeToSearch(chars)
+    }
+
+    private func isSearchableText(_ text: String) -> Bool {
+        guard !text.isEmpty, text != " " else {
+            return false
+        }
+
+        return text.unicodeScalars.allSatisfy { scalar in
+            !CharacterSet.controlCharacters.contains(scalar) &&
+                !CharacterSet.newlines.contains(scalar)
+        }
     }
 
     private func handleSearchTrigger(event: NSEvent) -> Bool {

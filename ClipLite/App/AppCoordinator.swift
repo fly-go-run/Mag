@@ -20,8 +20,11 @@ final class AppCoordinator {
         onConfirm: { [weak self] in self?.handleConfirmSelection() },
         onSelectByNumber: { [weak self] number in self?.handleQuickSelect(number) ?? false },
         onSearchTrigger: { [weak self] in self?.handleSearchTrigger() ?? false },
+        onTypeToSearch: { [weak self] text in self?.handleTypeToSearch(text) ?? false },
+        onCycleFilter: { [weak self] forward in self?.handleCycleFilter(forward: forward) ?? false },
         onTogglePreview: { [weak self] in self?.handlePreviewToggle() ?? false },
-        onEscape: { [weak self] in self?.handleEscape() }
+        onEscape: { [weak self] in self?.handleEscape() },
+        isSearchFieldFocused: { [weak self] in self?.viewModel.isSearchFieldFocused ?? false }
     )
 
     private var historyStore: HistoryStore?
@@ -240,10 +243,6 @@ final class AppCoordinator {
     }
 
     private func handleQuickSelect(_ number: Int) -> Bool {
-        guard !viewModel.isSearchMode else {
-            return false
-        }
-
         let targetIndex = number - 1
         guard viewModel.select(index: targetIndex) else {
             NSSound.beep()
@@ -255,6 +254,16 @@ final class AppCoordinator {
 
     private func handleSearchTrigger() -> Bool {
         viewModel.activateSearchFromShortcut()
+        return true
+    }
+
+    private func handleTypeToSearch(_ text: String) -> Bool {
+        viewModel.activateSearch(withInitialText: text)
+        return true
+    }
+
+    private func handleCycleFilter(forward: Bool) -> Bool {
+        viewModel.cycleFilter(forward: forward)
         return true
     }
 
