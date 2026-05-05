@@ -16,8 +16,22 @@ extension NSPasteboard: ClipboardWritingPasteboard {}
 
 enum PasteExecutionResult {
     case autoPasted
-    case copiedOnly(reason: String)
+    case copiedOnly(reason: PasteCopyFallbackReason)
     case failed(reason: String)
+}
+
+enum PasteCopyFallbackReason {
+    case missingAccessibilityPermission
+    case syntheticPasteFailed
+
+    var logMessage: String {
+        switch self {
+        case .missingAccessibilityPermission:
+            return "Accessibility permission is missing. Content is copied; press Command+V manually."
+        case .syntheticPasteFailed:
+            return "Failed to synthesize Command+V. Content is copied; press Command+V manually."
+        }
+    }
 }
 
 final class PasteExecutor {
@@ -41,11 +55,11 @@ final class PasteExecutor {
 
         let trusted = permissionService.isTrusted(prompt: promptForPermissionIfNeeded)
         guard trusted else {
-            return .copiedOnly(reason: "Accessibility permission is missing. Content is copied; press Command+V manually.")
+            return .copiedOnly(reason: .missingAccessibilityPermission)
         }
 
         guard postCommandV() else {
-            return .copiedOnly(reason: "Failed to synthesize Command+V. Content is copied; press Command+V manually.")
+            return .copiedOnly(reason: .syntheticPasteFailed)
         }
 
         return .autoPasted

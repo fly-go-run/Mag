@@ -3,8 +3,11 @@ import Foundation
 
 @MainActor
 final class AppCoordinator {
+    private static let autoPasteDelayNanoseconds: UInt64 = 50_000_000
+
     private let viewModel = ClipboardPanelViewModel()
     private let permissionService = AccessibilityPermissionService()
+    private let pasteFeedbackController = PasteFeedbackController()
     private lazy var inputAnchorLocator = InputAnchorLocator(permissionService: permissionService)
     private let settingsManager = SettingsManager()
     private let startupManager = StartupManager()
@@ -36,6 +39,7 @@ final class AppCoordinator {
     private var hotkeyManager: HotkeyManager?
     private var statusBarController: StatusBarController?
     private var activeHotkeyPreset: HotkeyPreset?
+    private var pendingPasteTask: Task<Void, Never>?
 
     func start() {
         Logger.info("ClipLite launching")
@@ -84,6 +88,8 @@ final class AppCoordinator {
             self.settingsObserver = nil
         }
 
+        pendingPasteTask?.cancel()
+        pendingPasteTask = nil
         hotkeyManager?.unregister()
         keyRouter.stop()
         Logger.info("ClipLite stopped")
@@ -229,16 +235,50 @@ final class AppCoordinator {
 
         hidePanel()
 
-        let result = pasteExecutor.paste(item: selected, promptForPermissionIfNeeded: true)
+        pendingPasteTask?.cancel()
+        pendingPasteTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: Self.autoPasteDelayNanoseconds)
+            } catch {
+                return
+            }
+
+            guard let self, !Task.isCancelled else {
+                return
+            }
+
+            defer { self.pendingPasteTask = nil }
+            let result = self.pasteExecutor.paste(item: selected, promptForPermissionIfNeeded: true)
+            self.handlePasteResult(result)
+        }
+    }
+
+    private func handlePasteResult(_ result: PasteExecutionResult) {
         switch result {
         case .autoPasted:
             Logger.info("Auto paste succeeded")
         case .copiedOnly(let reason):
-            Logger.warning("Copied only: \(reason)")
-            NSSound.beep()
+            Logger.warning("Copied only: \(reason.logMessage)")
+            showCopiedOnlyFeedback(reason: reason)
         case .failed(let reason):
             Logger.error("Paste failed: \(reason)")
+            pasteFeedbackController.show(message: "Paste failed. Clipboard was not updated.")
             NSSound.beep()
+        }
+    }
+
+    private func showCopiedOnlyFeedback(reason: PasteCopyFallbackReason) {
+        switch reason {
+        case .missingAccessibilityPermission:
+            pasteFeedbackController.show(
+                message: "Copied. Enable Accessibility to paste automatically.",
+                actionTitle: "Open Settings",
+                action: { [weak self] in
+                    self?.permissionService.openAccessibilitySettings()
+                }
+            )
+        case .syntheticPasteFailed:
+            pasteFeedbackController.show(message: "Copied. Press Command+V to paste.")
         }
     }
 
