@@ -27,6 +27,8 @@ final class SQLiteManager {
             db = nil
             throw SQLiteError.openDatabase(message)
         }
+
+        try configureDatabase()
     }
 
     deinit {
@@ -365,6 +367,11 @@ final class SQLiteManager {
         if !existing.contains("image_height") {
             try execute("ALTER TABLE clip_history ADD COLUMN image_height INTEGER;")
         }
+    }
+
+    private func configureDatabase() throws {
+        try execute("PRAGMA journal_mode=WAL;")
+        try execute("PRAGMA synchronous=NORMAL;")
     }
 
     private func currentColumns(table: String) throws -> Set<String> {
