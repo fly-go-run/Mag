@@ -5,9 +5,9 @@ ClipLite is a lightweight macOS menu bar clipboard history manager built with Sw
 ## Highlights
 
 - Runs as a menu bar app with no Dock icon
-- Monitors clipboard history for text and images
+- Monitors clipboard history for text, images, PDFs, and copied files
 - Shows a non-activating quick-paste panel via global hotkey
-- Persists history with SQLite plus file storage for image assets
+- Persists history with SQLite plus file storage for visual assets and pasteboard archives
 - Includes cleanup, thumbnail generation, startup options, and regression tests
 
 ## Requirements

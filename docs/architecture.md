@@ -6,7 +6,7 @@ ClipLite 是一个 macOS 菜单栏剪贴板历史工具，当前聚焦以下能�
 
 - 菜单栏常驻运行，不占用 Dock
 - 通过全局快捷键打开非激活历史面板
-- 支持文本与图片历史记录
+- 支持文本、图片、PDF 与文件复制历史
 - 支持筛选、搜索、预览和回车粘贴
 - 使用 SQLite 保存元数据，并用本地文件保存图片资源
 - 提供开机自启、主题、热键预设和存储策略设置
@@ -22,8 +22,8 @@ ClipLite 是一个 macOS 菜单栏剪贴板历史工具，当前聚焦以下能�
 ## 核心流程
 
 1. `ClipboardMonitor` 监听 `NSPasteboard.general.changeCount`。
-2. `ClipboardParser` 解析文本或图片内容。
-3. `HistoryStore` 负责业务级过滤、去重与清理调度。
+2. `ClipboardParser` 先归档原始 `NSPasteboard` item，再判定文本、图片、PDF 或文件内容。
+3. `HistoryStore` 负责业务级过滤、去重、archive 落盘与清理调度。
 4. `SQLiteManager` 与 `FileStorage` 分别持久化元数据和图片文件。
 5. `HotkeyManager` 触发 `AppCoordinator` 展示历史面板。
 6. `ClipboardPanelViewModel` 管理筛选、搜索、选中态和预览。
@@ -51,7 +51,7 @@ ClipLite 是一个 macOS 菜单栏剪贴板历史工具，当前聚焦以下能�
 设计原则：
 
 - 元数据放入 SQLite，便于排序、过滤和清理
-- 图片二进制文件单独落盘，避免数据库膨胀
+- 图片/PDF 二进制文件与 pasteboard archive 单独落盘，避免数据库膨胀
 - 清理逻辑按“最大条数”和“保留天数”共同生效
 
 ## 权限与运行约束

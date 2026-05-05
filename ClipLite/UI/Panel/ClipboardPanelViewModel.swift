@@ -32,6 +32,7 @@ final class ClipboardPanelViewModel: ObservableObject {
     @Published private(set) var searchFocusTick = 0
     @Published private(set) var isSearchFieldFocused = false
     @Published private(set) var keyboardNavigationTick = 0
+    @Published private(set) var presentationResetTick = 0
     @Published private(set) var activeFilter: ItemFilter = .all
 
     private var allItems: [ClipItem] = []
@@ -169,8 +170,18 @@ final class ClipboardPanelViewModel: ObservableObject {
         searchFocusTick &+= 1
     }
 
+    func prepareForPresentation() {
+        exitSearchMode()
+        clearPreview()
+        selectFirstItem()
+    }
+
+    func notifyPresentationReset() {
+        presentationResetTick &+= 1
+    }
+
     func thumbnail(for item: ClipItem) -> NSImage? {
-        guard item.type == .image else {
+        guard item.type.supportsVisualPreview else {
             return nil
         }
 
@@ -183,7 +194,7 @@ final class ClipboardPanelViewModel: ObservableObject {
     }
 
     func previewImage(for item: ClipItem) -> NSImage? {
-        guard item.type == .image else {
+        guard item.type.supportsVisualPreview else {
             return nil
         }
 
@@ -230,7 +241,7 @@ final class ClipboardPanelViewModel: ObservableObject {
 
     private func prefetchTopImageThumbnails(maxCount: Int = 40) {
         var scheduled = 0
-        for item in items where item.type == .image {
+        for item in items where item.type.supportsVisualPreview {
             if thumbnailCache[item.id] != nil || loadingThumbnailIDs.contains(item.id) {
                 continue
             }
@@ -251,10 +262,10 @@ final class ClipboardPanelViewModel: ObservableObject {
     }
 
     private func loadThumbnailIfNeeded(for item: ClipItem) {
-        guard item.type == .image else { return }
+        guard item.type.supportsVisualPreview else { return }
         guard thumbnailCache[item.id] == nil else { return }
         guard !loadingThumbnailIDs.contains(item.id) else { return }
-        guard let relativePath = item.thumbnailPath ?? item.imagePath else { return }
+        guard let relativePath = item.thumbnailPath ?? item.previewSourcePath else { return }
 
         loadingThumbnailIDs.insert(item.id)
 
@@ -279,10 +290,10 @@ final class ClipboardPanelViewModel: ObservableObject {
     }
 
     private func loadPreviewIfNeeded(for item: ClipItem) {
-        guard item.type == .image else { return }
+        guard item.type.supportsVisualPreview else { return }
         guard previewCache[item.id] == nil else { return }
         guard !loadingPreviewIDs.contains(item.id) else { return }
-        guard let relativePath = item.imagePath ?? item.thumbnailPath else { return }
+        guard let relativePath = item.previewSourcePath ?? item.thumbnailPath else { return }
 
         loadingPreviewIDs.insert(item.id)
 

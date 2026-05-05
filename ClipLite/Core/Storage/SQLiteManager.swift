@@ -6,7 +6,9 @@ private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self
 struct CleanupRecord {
     let id: String
     let imagePath: String?
+    let binaryPath: String?
     let thumbnailPath: String?
+    let pasteboardPath: String?
 }
 
 enum SQLiteError: Error {
@@ -39,7 +41,9 @@ final class SQLiteManager {
             content TEXT,
             text_preview TEXT,
             image_path TEXT,
+            binary_path TEXT,
             thumbnail_path TEXT,
+            pasteboard_path TEXT,
             file_size INTEGER,
             image_width INTEGER,
             image_height INTEGER,
@@ -83,13 +87,15 @@ final class SQLiteManager {
             content,
             text_preview,
             image_path,
+            binary_path,
             thumbnail_path,
+            pasteboard_path,
             file_size,
             image_width,
             image_height,
             created_at,
             hash_value
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """
 
         var statement: OpaquePointer?
@@ -104,28 +110,30 @@ final class SQLiteManager {
         bindText(statement, index: 3, value: item.textContent)
         bindText(statement, index: 4, value: item.textPreview)
         bindText(statement, index: 5, value: item.imagePath)
-        bindText(statement, index: 6, value: item.thumbnailPath)
+        bindText(statement, index: 6, value: item.binaryPath)
+        bindText(statement, index: 7, value: item.thumbnailPath)
+        bindText(statement, index: 8, value: item.pasteboardPath)
 
         if let fileSize = item.fileSize {
-            sqlite3_bind_int64(statement, 7, fileSize)
-        } else {
-            sqlite3_bind_null(statement, 7)
-        }
-
-        if let imageWidth = item.imageWidth {
-            sqlite3_bind_int(statement, 8, Int32(imageWidth))
-        } else {
-            sqlite3_bind_null(statement, 8)
-        }
-
-        if let imageHeight = item.imageHeight {
-            sqlite3_bind_int(statement, 9, Int32(imageHeight))
+            sqlite3_bind_int64(statement, 9, fileSize)
         } else {
             sqlite3_bind_null(statement, 9)
         }
 
-        sqlite3_bind_double(statement, 10, item.createdAt.timeIntervalSince1970)
-        bindText(statement, index: 11, value: item.hashValue)
+        if let imageWidth = item.imageWidth {
+            sqlite3_bind_int(statement, 10, Int32(imageWidth))
+        } else {
+            sqlite3_bind_null(statement, 10)
+        }
+
+        if let imageHeight = item.imageHeight {
+            sqlite3_bind_int(statement, 11, Int32(imageHeight))
+        } else {
+            sqlite3_bind_null(statement, 11)
+        }
+
+        sqlite3_bind_double(statement, 12, item.createdAt.timeIntervalSince1970)
+        bindText(statement, index: 13, value: item.hashValue)
 
         guard sqlite3_step(statement) == SQLITE_DONE else {
             throw SQLiteError.execute(lastErrorMessage())
@@ -140,7 +148,9 @@ final class SQLiteManager {
             content,
             text_preview,
             image_path,
+            binary_path,
             thumbnail_path,
+            pasteboard_path,
             file_size,
             image_width,
             image_height,
@@ -165,8 +175,8 @@ final class SQLiteManager {
             guard
                 let idString = stringValue(statement, index: 0),
                 let type = ClipType(rawValue: Int(sqlite3_column_int(statement, 1))),
-                let createdAt = dateValue(statement, index: 9),
-                let hashValue = stringValue(statement, index: 10)
+                let createdAt = dateValue(statement, index: 11),
+                let hashValue = stringValue(statement, index: 12)
             else {
                 continue
             }
@@ -179,10 +189,12 @@ final class SQLiteManager {
                 textContent: stringValue(statement, index: 2),
                 textPreview: stringValue(statement, index: 3) ?? "",
                 imagePath: stringValue(statement, index: 4),
-                thumbnailPath: stringValue(statement, index: 5),
-                fileSize: int64Value(statement, index: 6),
-                imageWidth: intValue(statement, index: 7),
-                imageHeight: intValue(statement, index: 8)
+                binaryPath: stringValue(statement, index: 5),
+                thumbnailPath: stringValue(statement, index: 6),
+                pasteboardPath: stringValue(statement, index: 7),
+                fileSize: int64Value(statement, index: 8),
+                imageWidth: intValue(statement, index: 9),
+                imageHeight: intValue(statement, index: 10)
             )
             items.append(item)
         }
@@ -194,7 +206,7 @@ final class SQLiteManager {
         var recordsByID: [String: CleanupRecord] = [:]
 
         let older = try fetchCleanupRecords(sql: """
-            SELECT id, image_path, thumbnail_path
+            SELECT id, image_path, binary_path, thumbnail_path, pasteboard_path
             FROM clip_history
             WHERE created_at < ?;
             """, bind: { statement in
@@ -206,7 +218,7 @@ final class SQLiteManager {
         }
 
         let overflow = try fetchCleanupRecords(sql: """
-            SELECT id, image_path, thumbnail_path
+            SELECT id, image_path, binary_path, thumbnail_path, pasteboard_path
             FROM clip_history
             ORDER BY created_at DESC
             LIMIT -1 OFFSET ?;
@@ -264,7 +276,9 @@ final class SQLiteManager {
                 CleanupRecord(
                     id: id,
                     imagePath: stringValue(statement, index: 1),
-                    thumbnailPath: stringValue(statement, index: 2)
+                    binaryPath: stringValue(statement, index: 2),
+                    thumbnailPath: stringValue(statement, index: 3),
+                    pasteboardPath: stringValue(statement, index: 4)
                 )
             )
         }
@@ -280,6 +294,12 @@ final class SQLiteManager {
         }
         if !existing.contains("thumbnail_path") {
             try execute("ALTER TABLE clip_history ADD COLUMN thumbnail_path TEXT;")
+        }
+        if !existing.contains("binary_path") {
+            try execute("ALTER TABLE clip_history ADD COLUMN binary_path TEXT;")
+        }
+        if !existing.contains("pasteboard_path") {
+            try execute("ALTER TABLE clip_history ADD COLUMN pasteboard_path TEXT;")
         }
         if !existing.contains("file_size") {
             try execute("ALTER TABLE clip_history ADD COLUMN file_size INTEGER;")

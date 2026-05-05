@@ -107,6 +107,9 @@ struct ClipboardPanelView: View {
             .onChange(of: viewModel.keyboardNavigationTick) { _ in
                 handleKeyboardNavigationSelectionChange(scrollProxy: scrollProxy)
             }
+            .onChange(of: viewModel.presentationResetTick) { _ in
+                handlePresentationReset(scrollProxy: scrollProxy)
+            }
         }
         .frame(width: Self.listWidth, height: Self.panelHeight)
         .background(backgroundLayer)
@@ -162,8 +165,9 @@ struct ClipboardPanelView: View {
 
     @ViewBuilder
     private func leadingView(for item: ClipItem, selected: Bool) -> some View {
-        if item.type == .image {
+        if item.type.supportsVisualPreview {
             let image = viewModel.thumbnail(for: item)
+            let fallbackSymbol = item.type == .pdf ? "doc.fill" : "photo"
 
             Group {
                 if let image {
@@ -172,7 +176,7 @@ struct ClipboardPanelView: View {
                         .interpolation(.high)
                         .scaledToFill()
                 } else {
-                    Image(systemName: "photo")
+                    Image(systemName: fallbackSymbol)
                         .font(.system(size: 16, weight: .regular))
                         .foregroundStyle(selected ? Color.white.opacity(0.9) : adaptive(Color.white.opacity(0.6), Color.black.opacity(0.55)))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -185,7 +189,7 @@ struct ClipboardPanelView: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         } else {
-            Image(systemName: "doc.text.fill")
+            Image(systemName: item.type == .file ? "doc.on.doc.fill" : "doc.text.fill")
                 .font(.system(size: 18, weight: .regular))
                 .foregroundStyle(selected ? Color.white.opacity(0.95) : adaptive(Color.white.opacity(0.7), Color.black.opacity(0.65)))
                 .frame(width: 30, height: 30)
@@ -254,7 +258,7 @@ struct ClipboardPanelView: View {
             Text("No Clipboard History")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(adaptive(Color.white.opacity(0.85), Color.black.opacity(0.86)))
-            Text("Copy text or image, then press your global hotkey")
+            Text("Copy text, PDF, file, or image, then press your global hotkey")
                 .font(.system(size: 12.5))
                 .foregroundStyle(adaptive(Color.white.opacity(0.55), Color.black.opacity(0.56)))
         }
@@ -322,7 +326,7 @@ struct ClipboardPanelView: View {
 
     @ViewBuilder
     private func detailPane(for item: ClipItem) -> some View {
-        if item.type == .image {
+        if item.type.supportsVisualPreview {
             imagePreviewBubble(for: item)
         } else {
             textDetailBubble(for: item)
@@ -418,6 +422,13 @@ struct ClipboardPanelView: View {
     }
 
     private func detailTitle(for item: ClipItem) -> String {
+        if item.type == .file {
+            let filePaths = item.fileURLs.map(\.path)
+            if !filePaths.isEmpty {
+                return filePaths.joined(separator: "\n")
+            }
+        }
+
         if let textContent = item.textContent?.trimmingCharacters(in: .whitespacesAndNewlines),
            !textContent.isEmpty {
             return textContent
@@ -426,7 +437,20 @@ struct ClipboardPanelView: View {
     }
 
     private func detailSubtitle(for item: ClipItem) -> String {
-        item.createdAt.formatted(date: .omitted, time: .shortened)
+        "\(typeLabel(for: item.type)) • \(item.createdAt.formatted(date: .omitted, time: .shortened))"
+    }
+
+    private func typeLabel(for type: ClipType) -> String {
+        switch type {
+        case .text:
+            return "Text"
+        case .image:
+            return "Image"
+        case .pdf:
+            return "PDF"
+        case .file:
+            return "File"
+        }
     }
 
     private func imagePreviewSize(for item: ClipItem, image: NSImage?) -> CGSize {
@@ -618,6 +642,20 @@ struct ClipboardPanelView: View {
             return
         }
         schedulePreview(for: selectedItemID, requireHoverMatch: false)
+    }
+
+    private func handlePresentationReset(scrollProxy: ScrollViewProxy) {
+        cancelHoverSuppressionTask()
+        hoveredItemID = nil
+        cancelPendingPreviewTask()
+
+        guard let firstItemID = viewModel.items.first?.id else {
+            return
+        }
+
+        DispatchQueue.main.async {
+            scrollProxy.scrollTo(firstItemID, anchor: .top)
+        }
     }
 }
 

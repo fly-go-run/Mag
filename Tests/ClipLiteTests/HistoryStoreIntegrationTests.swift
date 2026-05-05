@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import XCTest
 @testable import ClipLite
@@ -78,6 +79,49 @@ final class HistoryStoreIntegrationTests: XCTestCase {
         XCTAssertEqual(items.count, 3)
     }
 
+    @MainActor
+    func test_savePDFClipAndFetchRecent_PersistsPDFMetadataAndPaths() throws {
+        let store = try makeStore()
+        let settings = settings(ignoreConsecutiveDuplicates: false, ignoreWhitespaceText: true)
+        let pdfData = makePDFData()
+        let pasteboardItem = NSPasteboardItem()
+
+        XCTAssertTrue(pasteboardItem.setData(pdfData, forType: .pdf))
+        let archive = PasteboardArchive(items: [try XCTUnwrap(ArchivedPasteboardItem(pasteboardItem: pasteboardItem))])
+
+        guard case .inserted(let inserted) = store.savePDFClip(
+            data: pdfData,
+            width: 160,
+            height: 90,
+            archive: archive,
+            settings: settings
+        ) else {
+            XCTFail("Expected PDF insert to succeed")
+            return
+        }
+
+        XCTAssertEqual(inserted.type, .pdf)
+        XCTAssertNotNil(inserted.binaryPath)
+        XCTAssertNotNil(inserted.pasteboardPath)
+
+        let items = store.fetchRecent(limit: 10)
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items[0].type, .pdf)
+        XCTAssertNotNil(items[0].binaryPath)
+        XCTAssertNotNil(items[0].pasteboardPath)
+        XCTAssertNotNil(items[0].thumbnailPath)
+
+        if let binaryPath = items[0].binaryPath {
+            let url = try AppPaths.resolveRelativePath(binaryPath)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        }
+
+        if let pasteboardPath = items[0].pasteboardPath {
+            let url = try AppPaths.resolveRelativePath(pasteboardPath)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        }
+    }
+
     private func makeStore() throws -> HistoryStore {
         try HistoryStore(databasePath: databasePath.path)
     }
@@ -94,5 +138,11 @@ final class HistoryStoreIntegrationTests: XCTestCase {
         settings.ignoreConsecutiveDuplicates = ignoreConsecutiveDuplicates
         settings.ignoreWhitespaceText = ignoreWhitespaceText
         return settings
+    }
+
+    @MainActor
+    private func makePDFData() -> Data {
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 160, height: 90))
+        return view.dataWithPDF(inside: view.bounds)
     }
 }

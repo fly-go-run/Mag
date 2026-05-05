@@ -302,9 +302,7 @@ final class AppCoordinator {
 
     private func showPanel() {
         refreshItemsFromStore()
-        viewModel.exitSearchMode()
-        viewModel.clearPreview()
-        viewModel.selectFirstItem()
+        viewModel.prepareForPresentation()
         let anchorRect = inputAnchorLocator.focusedElementFrameInScreen()
         if let anchorRect {
             Logger.debug("Panel anchor resolved: x=\(Int(anchorRect.origin.x)) y=\(Int(anchorRect.origin.y)) w=\(Int(anchorRect.width)) h=\(Int(anchorRect.height))")
@@ -312,6 +310,7 @@ final class AppCoordinator {
             Logger.debug("Panel anchor unavailable; falling back to top-centered frame")
         }
         panelController.show(anchorRect: anchorRect)
+        viewModel.notifyPresentationReset()
         keyRouter.start()
         Logger.debug("Clipboard panel shown")
     }

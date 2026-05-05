@@ -2,6 +2,18 @@ import AppKit
 import Carbon
 import Foundation
 
+protocol ClipboardWritingPasteboard: AnyObject {
+    var changeCount: Int { get }
+
+    @discardableResult func clearContents() -> Int
+    @discardableResult func declareTypes(_ newTypes: [NSPasteboard.PasteboardType], owner newOwner: Any?) -> Int
+    @discardableResult func setString(_ string: String, forType dataType: NSPasteboard.PasteboardType) -> Bool
+    @discardableResult func setData(_ data: Data?, forType dataType: NSPasteboard.PasteboardType) -> Bool
+    func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool
+}
+
+extension NSPasteboard: ClipboardWritingPasteboard {}
+
 enum PasteExecutionResult {
     case autoPasted
     case copiedOnly(reason: String)
@@ -12,9 +24,14 @@ final class PasteExecutor {
     var onDidWritePasteboard: ((Int) -> Void)?
 
     private let permissionService: AccessibilityPermissionService
+    private let pasteboard: any ClipboardWritingPasteboard
 
-    init(permissionService: AccessibilityPermissionService) {
+    init(
+        permissionService: AccessibilityPermissionService,
+        pasteboard: any ClipboardWritingPasteboard = NSPasteboard.general
+    ) {
         self.permissionService = permissionService
+        self.pasteboard = pasteboard
     }
 
     func paste(item: ClipItem, promptForPermissionIfNeeded: Bool) -> PasteExecutionResult {
@@ -34,8 +51,13 @@ final class PasteExecutor {
         return .autoPasted
     }
 
-    private func writeToPasteboard(item: ClipItem) -> Bool {
-        let pasteboard = NSPasteboard.general
+    func writeToPasteboard(item: ClipItem) -> Bool {
+        if let archive = loadPasteboardArchive(for: item),
+           writeArchive(archive) {
+            onDidWritePasteboard?(pasteboard.changeCount)
+            return true
+        }
+
         pasteboard.clearContents()
 
         let success: Bool
@@ -49,18 +71,41 @@ final class PasteExecutor {
             guard
                 let relativePath = item.imagePath,
                 let imageURL = try? AppPaths.resolveRelativePath(relativePath),
-                let image = NSImage(contentsOf: imageURL)
+                let imageData = try? Data(contentsOf: imageURL)
             else {
                 return false
             }
 
-            if pasteboard.writeObjects([image]) {
+            if let format = ClipboardImageFormat.detect(from: imageData) {
+                pasteboard.declareTypes([format.pasteboardType], owner: nil)
+                success = pasteboard.setData(imageData, forType: format.pasteboardType)
+            } else if let image = NSImage(data: imageData), pasteboard.writeObjects([image]) {
                 success = true
-            } else if let tiff = image.tiffRepresentation {
+            } else if let image = NSImage(data: imageData), let tiff = image.tiffRepresentation {
                 success = pasteboard.setData(tiff, forType: .tiff)
             } else {
                 success = false
             }
+
+        case .pdf:
+            guard
+                let relativePath = item.binaryPath,
+                let pdfURL = try? AppPaths.resolveRelativePath(relativePath),
+                let pdfData = try? Data(contentsOf: pdfURL)
+            else {
+                return false
+            }
+
+            let types = PasteboardArchive.pdfTypes
+            pasteboard.declareTypes(types, owner: nil)
+            success = types.contains { pasteboard.setData(pdfData, forType: $0) }
+
+        case .file:
+            let urlObjects: [any NSPasteboardWriting] = item.fileURLs.map { $0 as NSURL }
+            guard !urlObjects.isEmpty else {
+                return false
+            }
+            success = pasteboard.writeObjects(urlObjects)
         }
 
         if success {
@@ -68,6 +113,29 @@ final class PasteExecutor {
         }
 
         return success
+    }
+
+    private func loadPasteboardArchive(for item: ClipItem) -> PasteboardArchive? {
+        guard
+            let relativePath = item.pasteboardPath,
+            let archiveURL = try? AppPaths.resolveRelativePath(relativePath),
+            let archiveData = try? Data(contentsOf: archiveURL)
+        else {
+            return nil
+        }
+
+        return try? PasteboardArchive.decode(from: archiveData)
+    }
+
+    private func writeArchive(_ archive: PasteboardArchive) -> Bool {
+        let items = archive.makePasteboardItems()
+        guard !items.isEmpty else {
+            return false
+        }
+
+        pasteboard.clearContents()
+        let objects: [any NSPasteboardWriting] = items.map { $0 }
+        return pasteboard.writeObjects(objects)
     }
 
     private func postCommandV() -> Bool {
