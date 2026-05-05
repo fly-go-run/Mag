@@ -13,6 +13,7 @@ protocol StatusBarControllerDelegate: AnyObject {
 final class StatusBarController: NSObject {
     private let statusItem: NSStatusItem
     private weak var delegate: StatusBarControllerDelegate?
+    private var flashTask: Task<Void, Never>?
 
     init(delegate: StatusBarControllerDelegate) {
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -64,6 +65,30 @@ final class StatusBarController: NSObject {
         menu.addItem(quitItem)
 
         return menu
+    }
+
+    func updateStatus(itemCount: Int, hotkeyPreset: HotkeyPreset) {
+        let itemLabel = itemCount == 1 ? "1 item" : "\(itemCount) items"
+        statusItem.button?.toolTip = "ClipLite - \(itemLabel) - \(hotkeyPreset.displayName)"
+    }
+
+    func flashActivity() {
+        flashTask?.cancel()
+
+        guard let button = statusItem.button else {
+            return
+        }
+
+        button.contentTintColor = .controlAccentColor
+        flashTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else {
+                return
+            }
+
+            self?.statusItem.button?.contentTintColor = nil
+            self?.flashTask = nil
+        }
     }
 
     @objc

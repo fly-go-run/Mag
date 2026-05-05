@@ -4,12 +4,20 @@ import SwiftUI
 
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
-    init(settingsManager: SettingsManager, startupManager: StartupManager) {
-        let rootView = SettingsRootView(settingsManager: settingsManager, startupManager: startupManager)
+    init(
+        settingsManager: SettingsManager,
+        startupManager: StartupManager,
+        onClearHistory: @escaping () -> Void
+    ) {
+        let rootView = SettingsRootView(
+            settingsManager: settingsManager,
+            startupManager: startupManager,
+            onClearHistory: onClearHistory
+        )
         let hostingController = NSHostingController(rootView: rootView)
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 420),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 470),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false

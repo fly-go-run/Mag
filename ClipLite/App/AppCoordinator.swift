@@ -63,7 +63,12 @@ final class AppCoordinator {
 
         settingsWindowController = SettingsWindowController(
             settingsManager: settingsManager,
-            startupManager: startupManager
+            startupManager: startupManager,
+            onClearHistory: { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.confirmAndClearHistory()
+                }
+            }
         )
 
         configureStorageAndMonitor()
@@ -75,6 +80,8 @@ final class AppCoordinator {
         }
 
         statusBarController = StatusBarController(delegate: self)
+        updateHotkeyPresentation()
+        updateStatusBarMetadata()
 
         pasteExecutor.onDidWritePasteboard = { [weak self] changeCount in
             self?.clipboardMonitor?.markIgnoredChangeCount(changeCount)
@@ -138,6 +145,7 @@ final class AppCoordinator {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.refreshItemsFromStore()
+                    self.statusBarController?.flashActivity()
                     self.cleanupService?.scheduleThrottled(
                         settings: self.settingsManager.settings,
                         reason: "new clip"
@@ -168,6 +176,7 @@ final class AppCoordinator {
                 }
                 self.applyTheme(currentSettings.themeMode)
                 self.refreshItemsFromStore()
+                self.updateHotkeyPresentation()
 
                 let cleanupPolicy = StorageCleanupPolicy(settings: currentSettings)
                 if cleanupPolicy != self.activeCleanupPolicy {
@@ -220,6 +229,8 @@ final class AppCoordinator {
         if let activeHotkeyPreset, settingsManager.settings.hotkeyPreset != activeHotkeyPreset {
             settingsManager.update { $0.hotkeyPreset = activeHotkeyPreset }
         }
+
+        updateHotkeyPresentation()
     }
 
     private func refreshItemsFromStore() {
@@ -230,6 +241,7 @@ final class AppCoordinator {
         let limit = HistoryFetchPolicy.fetchLimit(maxItemCount: settingsManager.settings.maxItemCount)
         let items = historyStore.fetchRecent(limit: limit)
         viewModel.setItems(items)
+        updateStatusBarMetadata()
     }
 
     private func loadMockDataFallback() {
@@ -249,6 +261,21 @@ final class AppCoordinator {
         }
 
         viewModel.setItems(samples)
+        updateStatusBarMetadata()
+    }
+
+    private func updateHotkeyPresentation() {
+        let preset = activeHotkeyPreset ?? settingsManager.settings.hotkeyPreset
+        viewModel.updateHotkeyDisplayName(preset.displayName)
+        updateStatusBarMetadata()
+    }
+
+    private func updateStatusBarMetadata() {
+        let preset = activeHotkeyPreset ?? settingsManager.settings.hotkeyPreset
+        statusBarController?.updateStatus(
+            itemCount: viewModel.totalItemCount,
+            hotkeyPreset: preset
+        )
     }
 
     private func handleConfirmSelection() {
@@ -432,6 +459,7 @@ final class AppCoordinator {
         }
 
         viewModel.removeItem(id: item.id)
+        updateStatusBarMetadata()
         pasteFeedbackController.show(message: "Deleted clipboard item.")
     }
 
@@ -498,6 +526,7 @@ final class AppCoordinator {
         }
 
         viewModel.removeAllItems()
+        updateStatusBarMetadata()
         hidePanel()
         pasteFeedbackController.show(message: "Cleared \(deletedCount) clipboard items.")
     }

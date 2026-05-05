@@ -3,8 +3,11 @@ import SwiftUI
 struct SettingsRootView: View {
     @ObservedObject var settingsManager: SettingsManager
     let startupManager: StartupManager
+    let onClearHistory: () -> Void
 
     @State private var startupError: String?
+    @State private var savedMessage: String?
+    @State private var savedFeedbackTask: Task<Void, Never>?
 
     var body: some View {
         Form {
@@ -36,6 +39,12 @@ struct SettingsRootView: View {
                 Stepper(value: maxRetentionDaysBinding, in: 1...365, step: 1) {
                     Text("Retention days: \(settingsManager.settings.maxRetentionDays)")
                 }
+
+                Button(role: .destructive) {
+                    onClearHistory()
+                } label: {
+                    Label("Clear History...", systemImage: "trash")
+                }
             }
 
             Section("Advanced") {
@@ -50,10 +59,22 @@ struct SettingsRootView: View {
                         .foregroundStyle(.red)
                 }
             }
+
+            if let savedMessage {
+                Section {
+                    Label(savedMessage, systemImage: "checkmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
         .formStyle(.grouped)
         .padding(16)
-        .frame(width: 460, height: 420)
+        .frame(width: 460, height: 470)
+        .onDisappear {
+            savedFeedbackTask?.cancel()
+            savedFeedbackTask = nil
+        }
     }
 
     private var launchAtLoginBinding: Binding<Bool> {
@@ -63,7 +84,7 @@ struct SettingsRootView: View {
                 do {
                     try startupManager.setLaunchAtLogin(enabled: value)
                     startupError = nil
-                    settingsManager.update { $0.launchAtLogin = value }
+                    updateSettings { $0.launchAtLogin = value }
                 } catch {
                     startupError = "Failed to update launch at login: \(error)"
                 }
@@ -75,7 +96,7 @@ struct SettingsRootView: View {
         Binding(
             get: { settingsManager.settings.themeMode },
             set: { value in
-                settingsManager.update { $0.themeMode = value }
+                updateSettings { $0.themeMode = value }
             }
         )
     }
@@ -84,7 +105,7 @@ struct SettingsRootView: View {
         Binding(
             get: { settingsManager.settings.hotkeyPreset },
             set: { value in
-                settingsManager.update { $0.hotkeyPreset = value }
+                updateSettings { $0.hotkeyPreset = value }
             }
         )
     }
@@ -93,7 +114,7 @@ struct SettingsRootView: View {
         Binding(
             get: { settingsManager.settings.maxItemCount },
             set: { value in
-                settingsManager.update { $0.maxItemCount = value }
+                updateSettings { $0.maxItemCount = value }
             }
         )
     }
@@ -102,7 +123,7 @@ struct SettingsRootView: View {
         Binding(
             get: { settingsManager.settings.maxRetentionDays },
             set: { value in
-                settingsManager.update { $0.maxRetentionDays = value }
+                updateSettings { $0.maxRetentionDays = value }
             }
         )
     }
@@ -111,7 +132,7 @@ struct SettingsRootView: View {
         Binding(
             get: { settingsManager.settings.ignoreConsecutiveDuplicates },
             set: { value in
-                settingsManager.update { $0.ignoreConsecutiveDuplicates = value }
+                updateSettings { $0.ignoreConsecutiveDuplicates = value }
             }
         )
     }
@@ -120,8 +141,27 @@ struct SettingsRootView: View {
         Binding(
             get: { settingsManager.settings.ignoreWhitespaceText },
             set: { value in
-                settingsManager.update { $0.ignoreWhitespaceText = value }
+                updateSettings { $0.ignoreWhitespaceText = value }
             }
         )
+    }
+
+    private func updateSettings(_ mutate: (inout AppSettings) -> Void) {
+        settingsManager.update(mutate)
+        showSavedFeedback()
+    }
+
+    private func showSavedFeedback() {
+        savedMessage = "Saved"
+        savedFeedbackTask?.cancel()
+        savedFeedbackTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled else {
+                return
+            }
+
+            savedMessage = nil
+            savedFeedbackTask = nil
+        }
     }
 }

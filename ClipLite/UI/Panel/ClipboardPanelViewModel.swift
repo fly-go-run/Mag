@@ -40,6 +40,7 @@ final class ClipboardPanelViewModel: ObservableObject {
     @Published private(set) var keyboardNavigationTick = 0
     @Published private(set) var presentationResetTick = 0
     @Published private(set) var activeFilter: ItemFilter = .all
+    @Published private(set) var hotkeyDisplayName = AppSettings.default.hotkeyPreset.displayName
 
     private var allItems: [ClipItem] = []
     private var loadingThumbnailIDs: Set<UUID> = []
@@ -229,6 +230,10 @@ final class ClipboardPanelViewModel: ObservableObject {
 
     func notifyPresentationReset() {
         presentationResetTick &+= 1
+    }
+
+    func updateHotkeyDisplayName(_ displayName: String) {
+        hotkeyDisplayName = displayName
     }
 
     func thumbnail(for item: ClipItem) -> NSImage? {
