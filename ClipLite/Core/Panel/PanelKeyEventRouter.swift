@@ -8,6 +8,8 @@ final class PanelKeyEventRouter {
     private let onMoveUp: () -> Void
     private let onMoveDown: () -> Void
     private let onConfirm: () -> Void
+    private let onConfirmPlainText: () -> Void
+    private let onCopySelection: () -> Bool
     private let onSelectByNumber: (Int) -> Bool
     private let onSearchTrigger: () -> Bool
     private let onTypeToSearch: (String) -> Bool
@@ -15,12 +17,16 @@ final class PanelKeyEventRouter {
     private let onTogglePreview: () -> Bool
     private let onDeleteSelection: () -> Bool
     private let onEscape: () -> Void
+    private let onClose: () -> Void
+    private let onOpenSettings: () -> Bool
     private let isSearchFieldFocused: () -> Bool
 
     init(
         onMoveUp: @escaping () -> Void,
         onMoveDown: @escaping () -> Void,
         onConfirm: @escaping () -> Void,
+        onConfirmPlainText: @escaping () -> Void,
+        onCopySelection: @escaping () -> Bool,
         onSelectByNumber: @escaping (Int) -> Bool,
         onSearchTrigger: @escaping () -> Bool,
         onTypeToSearch: @escaping (String) -> Bool,
@@ -28,11 +34,15 @@ final class PanelKeyEventRouter {
         onTogglePreview: @escaping () -> Bool,
         onDeleteSelection: @escaping () -> Bool,
         onEscape: @escaping () -> Void,
+        onClose: @escaping () -> Void,
+        onOpenSettings: @escaping () -> Bool,
         isSearchFieldFocused: @escaping () -> Bool
     ) {
         self.onMoveUp = onMoveUp
         self.onMoveDown = onMoveDown
         self.onConfirm = onConfirm
+        self.onConfirmPlainText = onConfirmPlainText
+        self.onCopySelection = onCopySelection
         self.onSelectByNumber = onSelectByNumber
         self.onSearchTrigger = onSearchTrigger
         self.onTypeToSearch = onTypeToSearch
@@ -40,6 +50,8 @@ final class PanelKeyEventRouter {
         self.onTogglePreview = onTogglePreview
         self.onDeleteSelection = onDeleteSelection
         self.onEscape = onEscape
+        self.onClose = onClose
+        self.onOpenSettings = onOpenSettings
         self.isSearchFieldFocused = isSearchFieldFocused
     }
 
@@ -59,6 +71,10 @@ final class PanelKeyEventRouter {
 
     private func handle(event: NSEvent) -> Bool {
         if handleSearchTrigger(event: event) {
+            return true
+        }
+
+        if handleWindowCommand(event: event) {
             return true
         }
 
@@ -82,8 +98,7 @@ final class PanelKeyEventRouter {
             onMoveDown()
             return true
         case 36, 76: // return / keypad enter
-            onConfirm()
-            return true
+            return handleConfirm(event: event)
         case 49: // space
             return handleSpaceToggle(event: event)
         case 51, 117: // delete / forward delete
@@ -91,6 +106,22 @@ final class PanelKeyEventRouter {
         case 53: // escape
             onEscape()
             return true
+        default:
+            return false
+        }
+    }
+
+    private func handleConfirm(event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        switch modifiers {
+        case []:
+            onConfirm()
+            return true
+        case [.shift]:
+            onConfirmPlainText()
+            return true
+        case [.command]:
+            return onCopySelection()
         default:
             return false
         }
@@ -130,6 +161,24 @@ final class PanelKeyEventRouter {
         }
 
         return onCycleFilter(!modifiers.contains(.shift))
+    }
+
+    private func handleWindowCommand(event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        guard modifiers == [.command],
+              let chars = event.charactersIgnoringModifiers?.lowercased() else {
+            return false
+        }
+
+        switch chars {
+        case "w":
+            onClose()
+            return true
+        case ",":
+            return onOpenSettings()
+        default:
+            return false
+        }
     }
 
     private func handleDelete(event: NSEvent) -> Bool {

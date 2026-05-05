@@ -32,6 +32,8 @@ final class AppCoordinator {
         onMoveUp: { [weak self] in self?.handleMoveSelectionUp() },
         onMoveDown: { [weak self] in self?.handleMoveSelectionDown() },
         onConfirm: { [weak self] in self?.handleConfirmSelection() },
+        onConfirmPlainText: { [weak self] in self?.handleConfirmSelectionAsPlainText() },
+        onCopySelection: { [weak self] in self?.handleCopySelection() ?? false },
         onSelectByNumber: { [weak self] number in self?.handleQuickSelect(number) ?? false },
         onSearchTrigger: { [weak self] in self?.handleSearchTrigger() ?? false },
         onTypeToSearch: { [weak self] text in self?.handleTypeToSearch(text) ?? false },
@@ -39,6 +41,8 @@ final class AppCoordinator {
         onTogglePreview: { [weak self] in self?.handlePreviewToggle() ?? false },
         onDeleteSelection: { [weak self] in self?.handleDeleteSelection() ?? false },
         onEscape: { [weak self] in self?.handleEscape() },
+        onClose: { [weak self] in self?.hidePanel() },
+        onOpenSettings: { [weak self] in self?.handleOpenSettingsShortcut() ?? false },
         isSearchFieldFocused: { [weak self] in self?.viewModel.isSearchFieldFocused ?? false }
     )
 
@@ -253,8 +257,40 @@ final class AppCoordinator {
             return
         }
 
-        hidePanel()
+        scheduleAutoPaste(item: selected, asPlainText: false)
+    }
 
+    private func handleConfirmSelectionAsPlainText() {
+        guard let selected = viewModel.selectedItem else {
+            NSSound.beep()
+            return
+        }
+
+        scheduleAutoPaste(item: selected, asPlainText: true)
+    }
+
+    private func handleCopySelection() -> Bool {
+        guard let selected = viewModel.selectedItem else {
+            NSSound.beep()
+            return true
+        }
+
+        hidePanel()
+        pendingPasteTask?.cancel()
+        pendingPasteTask = nil
+
+        guard pasteExecutor.writeToPasteboard(item: selected) else {
+            NSSound.beep()
+            pasteFeedbackController.show(message: "Copy failed. Clipboard was not updated.")
+            return true
+        }
+
+        pasteFeedbackController.show(message: "Copied to clipboard.")
+        return true
+    }
+
+    private func scheduleAutoPaste(item: ClipItem, asPlainText: Bool) {
+        hidePanel()
         pendingPasteTask?.cancel()
         pendingPasteTask = Task { @MainActor [weak self] in
             do {
@@ -268,7 +304,9 @@ final class AppCoordinator {
             }
 
             defer { self.pendingPasteTask = nil }
-            let result = self.pasteExecutor.paste(item: selected, promptForPermissionIfNeeded: true)
+            let result = asPlainText
+                ? self.pasteExecutor.pastePlainText(item: item, promptForPermissionIfNeeded: true)
+                : self.pasteExecutor.paste(item: item, promptForPermissionIfNeeded: true)
             self.handlePasteResult(result)
         }
     }
@@ -324,6 +362,12 @@ final class AppCoordinator {
 
     private func handleCycleFilter(forward: Bool) -> Bool {
         viewModel.cycleFilter(forward: forward)
+        return true
+    }
+
+    private func handleOpenSettingsShortcut() -> Bool {
+        hidePanel()
+        settingsWindowController?.showOrFocus()
         return true
     }
 
