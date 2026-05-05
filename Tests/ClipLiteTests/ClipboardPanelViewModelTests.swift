@@ -42,12 +42,66 @@ final class ClipboardPanelViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.presentationResetTick, 2)
     }
 
+    func test_activateSearchWithInitialText_EntersSearchAndFocusesField() {
+        let viewModel = ClipboardPanelViewModel()
+        let items = [
+            makeTextItem(text: "alpha"),
+            makeTextItem(text: "bravo")
+        ]
+
+        viewModel.setItems(items)
+        viewModel.activateSearch(withInitialText: "b")
+
+        XCTAssertTrue(viewModel.isSearchMode)
+        XCTAssertEqual(viewModel.searchText, "b")
+        XCTAssertEqual(viewModel.searchFocusTick, 1)
+        XCTAssertEqual(viewModel.items.map(\.textPreview), ["bravo"])
+    }
+
+    func test_setFilter_ForPDFAndFile_FiltersItemsAndResetsPresentation() {
+        let viewModel = ClipboardPanelViewModel()
+        let text = makeTextItem(text: "plain")
+        let pdf = makeItem(type: .pdf, preview: "PDF 120x60")
+        let file = makeItem(type: .file, preview: "notes.txt")
+
+        viewModel.setItems([text, pdf, file])
+
+        XCTAssertTrue(viewModel.setFilter(.pdf))
+        XCTAssertEqual(viewModel.items.map(\.id), [pdf.id])
+        XCTAssertEqual(viewModel.presentationResetTick, 1)
+
+        XCTAssertTrue(viewModel.setFilter(.file))
+        XCTAssertEqual(viewModel.items.map(\.id), [file.id])
+        XCTAssertEqual(viewModel.presentationResetTick, 2)
+    }
+
+    func test_cycleFilter_WrapsThroughFilters() {
+        let viewModel = ClipboardPanelViewModel()
+
+        viewModel.cycleFilter(forward: true)
+        XCTAssertEqual(viewModel.activeFilter, .text)
+
+        viewModel.cycleFilter(forward: false)
+        XCTAssertEqual(viewModel.activeFilter, .all)
+
+        viewModel.cycleFilter(forward: false)
+        XCTAssertEqual(viewModel.activeFilter, .file)
+    }
+
     private func makeTextItem(text: String) -> ClipItem {
+        makeItem(type: .text, preview: text, textContent: text)
+    }
+
+    private func makeItem(
+        type: ClipType,
+        preview: String,
+        textContent: String? = nil
+    ) -> ClipItem {
         ClipItem(
-            type: .text,
-            hashValue: Hashing.sha256(text),
-            textContent: text,
-            textPreview: text
+            type: type,
+            hashValue: Hashing.sha256("\(type.rawValue)-\(preview)"),
+            textContent: textContent,
+            textPreview: preview
         )
     }
 }

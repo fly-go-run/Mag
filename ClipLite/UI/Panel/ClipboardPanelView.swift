@@ -6,7 +6,7 @@ struct ClipboardPanelView: View {
     private static let panelHeight: CGFloat = 372
     private static let detailWidth: CGFloat = 380
     private static let totalWidth: CGFloat = listWidth + detailWidth + 8
-    private static let previewHoverDelayNanoseconds: UInt64 = 900_000_000
+    private static let previewHoverDelayNanoseconds: UInt64 = 400_000_000
     private static let keyboardScrollAnimationDuration = 0.12
     private static let hoverSuppressionAfterKeyboardNanoseconds: UInt64 = 220_000_000
 
@@ -56,10 +56,12 @@ struct ClipboardPanelView: View {
             clearPreviewState()
         }
         .onChange(of: viewModel.searchText) { _ in
-            clearPreviewState()
+            hoveredItemID = nil
+            cancelPendingPreviewTask()
         }
         .onChange(of: viewModel.activeFilter) { _ in
-            clearPreviewState()
+            hoveredItemID = nil
+            cancelPendingPreviewTask()
         }
         .onChange(of: viewModel.previewedItemID) { previewedItemID in
             if previewedItemID == nil {
@@ -214,6 +216,8 @@ struct ClipboardPanelView: View {
                 filterButton(title: "All", filter: .all)
                 filterButton(title: "Text", filter: .text)
                 filterButton(title: "Image", filter: .image)
+                filterButton(title: "PDF", filter: .pdf)
+                filterButton(title: "File", filter: .file)
             }
 
             Spacer()
@@ -229,25 +233,19 @@ struct ClipboardPanelView: View {
     private func filterButton(title: String, filter: ClipboardPanelViewModel.ItemFilter) -> some View {
         let isActive = viewModel.activeFilter == filter
 
-        HStack(spacing: 5) {
-            Circle()
-                .fill(isActive ? Color.blue : adaptive(Color.white.opacity(0.3), Color.black.opacity(0.22)))
-                .frame(width: 7, height: 7)
-
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(isActive ? adaptive(Color.white, Color.blue.opacity(0.9)) : adaptive(Color.white.opacity(0.6), Color.black.opacity(0.63)))
-        }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 3.5)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isActive ? adaptive(Color.white.opacity(0.08), Color.blue.opacity(0.14)) : Color.clear)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            viewModel.setFilter(filter)
-        }
+        Text(title)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(isActive ? adaptive(Color.white, Color.blue.opacity(0.9)) : adaptive(Color.white.opacity(0.62), Color.black.opacity(0.63)))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 3.5)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isActive ? adaptive(Color.white.opacity(0.08), Color.blue.opacity(0.14)) : Color.clear)
+            )
+            .contentShape(Rectangle())
+            .onTapGesture {
+                viewModel.setFilter(filter)
+            }
     }
 
     private var emptyState: some View {
@@ -284,14 +282,14 @@ struct ClipboardPanelView: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(isSearchFieldFocused ? Color.blue : adaptive(Color.white.opacity(0.5), Color.black.opacity(0.5)))
 
-            TextField("Search (Cmd+F)", text: searchTextBinding)
+            TextField("Search", text: searchTextBinding)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .focused($isSearchFieldFocused)
                 .onSubmit {
                     onConfirmSelection()
                 }
-                .frame(width: 104)
+                .frame(width: 92)
 
             if !viewModel.searchText.isEmpty {
                 Button {
