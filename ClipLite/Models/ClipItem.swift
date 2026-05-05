@@ -1,10 +1,23 @@
 import Foundation
 
+struct ClipSourceApp: Equatable, Sendable {
+    let bundleIdentifier: String?
+    let localizedName: String?
+
+    var displayName: String? {
+        if let localizedName, !localizedName.isEmpty {
+            return localizedName
+        }
+        return bundleIdentifier
+    }
+}
+
 struct ClipItem: Identifiable, Equatable {
     let id: UUID
     let type: ClipType
     let createdAt: Date
     let hashValue: String
+    let sourceApp: ClipSourceApp?
 
     let textContent: String?
     let textPreview: String
@@ -22,6 +35,7 @@ struct ClipItem: Identifiable, Equatable {
         type: ClipType,
         createdAt: Date = Date(),
         hashValue: String,
+        sourceApp: ClipSourceApp? = nil,
         textContent: String?,
         textPreview: String,
         imagePath: String? = nil,
@@ -36,6 +50,7 @@ struct ClipItem: Identifiable, Equatable {
         self.type = type
         self.createdAt = createdAt
         self.hashValue = hashValue
+        self.sourceApp = sourceApp
         self.textContent = textContent
         self.textPreview = textPreview
         self.imagePath = imagePath

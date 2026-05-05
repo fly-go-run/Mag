@@ -10,7 +10,8 @@ final class ClipboardMonitor: NSObject {
 
     private let clipboardSource: ClipboardChangeSource
     private let parsePayload: () -> ClipboardPayload?
-    private let savePayload: @Sendable (ClipboardPayload, AppSettings) -> SaveClipResult
+    private let sourceAppProvider: () -> ClipSourceApp?
+    private let savePayload: @Sendable (ClipboardPayload, AppSettings, ClipSourceApp?) -> SaveClipResult
     private let pollingInterval: TimeInterval
     private let burstPollingInterval: TimeInterval
     private let burstPollIterations: Int
@@ -34,13 +35,17 @@ final class ClipboardMonitor: NSObject {
         self.init(
             clipboardSource: pasteboard,
             parsePayload: { parser.parse(from: pasteboard) },
-            savePayload: { payload, settings in
+            sourceAppProvider: {
+                Self.frontmostSourceApp()
+            },
+            savePayload: { payload, settings, sourceApp in
                 switch payload {
                 case .text(let text):
                     return historyStore.saveTextClip(
                         text.text,
                         archive: text.archive,
-                        settings: settings
+                        settings: settings,
+                        sourceApp: sourceApp
                     )
                 case .image(let image):
                     return historyStore.saveImageClip(
@@ -49,7 +54,8 @@ final class ClipboardMonitor: NSObject {
                         height: image.height,
                         format: image.format,
                         archive: image.archive,
-                        settings: settings
+                        settings: settings,
+                        sourceApp: sourceApp
                     )
                 case .pdf(let pdf):
                     return historyStore.savePDFClip(
@@ -57,13 +63,15 @@ final class ClipboardMonitor: NSObject {
                         width: pdf.width,
                         height: pdf.height,
                         archive: pdf.archive,
-                        settings: settings
+                        settings: settings,
+                        sourceApp: sourceApp
                     )
                 case .file(let file):
                     return historyStore.saveFileClip(
                         fileURLs: file.fileURLs,
                         archive: file.archive,
-                        settings: settings
+                        settings: settings,
+                        sourceApp: sourceApp
                     )
                 }
             },
@@ -76,13 +84,15 @@ final class ClipboardMonitor: NSObject {
     init(
         clipboardSource: ClipboardChangeSource,
         parsePayload: @escaping () -> ClipboardPayload?,
-        savePayload: @escaping @Sendable (ClipboardPayload, AppSettings) -> SaveClipResult,
+        sourceAppProvider: @escaping () -> ClipSourceApp? = { nil },
+        savePayload: @escaping @Sendable (ClipboardPayload, AppSettings, ClipSourceApp?) -> SaveClipResult,
         pollingInterval: TimeInterval = 0.12,
         burstPollingInterval: TimeInterval = 0.06,
         burstPollIterations: Int = 16
     ) {
         self.clipboardSource = clipboardSource
         self.parsePayload = parsePayload
+        self.sourceAppProvider = sourceAppProvider
         self.savePayload = savePayload
         self.pollingInterval = max(0.05, pollingInterval)
         self.burstPollingInterval = max(0.02, min(burstPollingInterval, self.pollingInterval))
@@ -146,6 +156,7 @@ final class ClipboardMonitor: NSObject {
             return
         }
 
+        let sourceApp = sourceAppProvider()
         guard let payload = parsePayload() else {
             scheduleBurstPolling()
             return
@@ -154,7 +165,7 @@ final class ClipboardMonitor: NSObject {
         let settings = settingsProvider?() ?? .default
         let savePayload = self.savePayload
         processingQueue.async {
-            let result = savePayload(payload, settings)
+            let result = savePayload(payload, settings, sourceApp)
 
             switch result {
             case .inserted(let item):
@@ -190,6 +201,17 @@ final class ClipboardMonitor: NSObject {
 
         burstPollWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + burstPollingInterval, execute: work)
+    }
+
+    private static func frontmostSourceApp() -> ClipSourceApp? {
+        guard let app = NSWorkspace.shared.frontmostApplication else {
+            return nil
+        }
+
+        return ClipSourceApp(
+            bundleIdentifier: app.bundleIdentifier,
+            localizedName: app.localizedName
+        )
     }
 
 #if DEBUG

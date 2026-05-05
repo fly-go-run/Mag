@@ -49,6 +49,8 @@ final class SQLiteManager {
             file_size INTEGER,
             image_width INTEGER,
             image_height INTEGER,
+            source_bundle_id TEXT,
+            source_app_name TEXT,
             created_at REAL NOT NULL,
             hash_value TEXT NOT NULL
         );
@@ -95,9 +97,11 @@ final class SQLiteManager {
             file_size,
             image_width,
             image_height,
+            source_bundle_id,
+            source_app_name,
             created_at,
             hash_value
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """
 
         var statement: OpaquePointer?
@@ -134,8 +138,10 @@ final class SQLiteManager {
             sqlite3_bind_null(statement, 11)
         }
 
-        sqlite3_bind_double(statement, 12, item.createdAt.timeIntervalSince1970)
-        bindText(statement, index: 13, value: item.hashValue)
+        bindText(statement, index: 12, value: item.sourceApp?.bundleIdentifier)
+        bindText(statement, index: 13, value: item.sourceApp?.localizedName)
+        sqlite3_bind_double(statement, 14, item.createdAt.timeIntervalSince1970)
+        bindText(statement, index: 15, value: item.hashValue)
 
         guard sqlite3_step(statement) == SQLITE_DONE else {
             throw SQLiteError.execute(lastErrorMessage())
@@ -156,6 +162,8 @@ final class SQLiteManager {
             file_size,
             image_width,
             image_height,
+            source_bundle_id,
+            source_app_name,
             created_at,
             hash_value
         FROM clip_history
@@ -177,17 +185,23 @@ final class SQLiteManager {
             guard
                 let idString = stringValue(statement, index: 0),
                 let type = ClipType(rawValue: Int(sqlite3_column_int(statement, 1))),
-                let createdAt = dateValue(statement, index: 11),
-                let hashValue = stringValue(statement, index: 12)
+                let createdAt = dateValue(statement, index: 13),
+                let hashValue = stringValue(statement, index: 14)
             else {
                 continue
             }
+
+            let sourceApp = makeSourceApp(
+                bundleIdentifier: stringValue(statement, index: 11),
+                localizedName: stringValue(statement, index: 12)
+            )
 
             let item = ClipItem(
                 id: UUID(uuidString: idString) ?? UUID(),
                 type: type,
                 createdAt: createdAt,
                 hashValue: hashValue,
+                sourceApp: sourceApp,
                 textContent: stringValue(statement, index: 2),
                 textPreview: stringValue(statement, index: 3) ?? "",
                 imagePath: stringValue(statement, index: 4),
@@ -367,6 +381,23 @@ final class SQLiteManager {
         if !existing.contains("image_height") {
             try execute("ALTER TABLE clip_history ADD COLUMN image_height INTEGER;")
         }
+        if !existing.contains("source_bundle_id") {
+            try execute("ALTER TABLE clip_history ADD COLUMN source_bundle_id TEXT;")
+        }
+        if !existing.contains("source_app_name") {
+            try execute("ALTER TABLE clip_history ADD COLUMN source_app_name TEXT;")
+        }
+    }
+
+    private func makeSourceApp(bundleIdentifier: String?, localizedName: String?) -> ClipSourceApp? {
+        guard bundleIdentifier != nil || localizedName != nil else {
+            return nil
+        }
+
+        return ClipSourceApp(
+            bundleIdentifier: bundleIdentifier,
+            localizedName: localizedName
+        )
     }
 
     private func configureDatabase() throws {

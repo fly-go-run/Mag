@@ -137,12 +137,17 @@ struct ClipboardPanelView: View {
             leadingView(for: item, selected: selected)
 
             // Content
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(item.textPreview)
                     .font(.system(size: 12, weight: .regular))
                     .lineLimit(1)
                     .foregroundStyle(selected ? Color.white : adaptive(Color.white.opacity(0.9), Color.primary.opacity(0.88)))
                     .multilineTextAlignment(.leading)
+
+                Text(rowMetadataLine(for: item))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .lineLimit(1)
+                    .foregroundStyle(selected ? Color.white.opacity(0.72) : adaptive(Color.white.opacity(0.44), Color.black.opacity(0.48)))
             }
 
             Spacer()
@@ -169,6 +174,28 @@ struct ClipboardPanelView: View {
                 onDeleteItem(item)
             }
         }
+    }
+
+    private func rowMetadataLine(for item: ClipItem) -> String {
+        var parts: [String] = []
+
+        if let sourceName = item.sourceApp?.displayName {
+            parts.append(sourceName)
+        }
+
+        parts.append(item.createdAt.formatted(date: .omitted, time: .shortened))
+        parts.append(typeLabel(for: item.type))
+
+        if let fileSize = item.fileSize, fileSize > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file))
+        } else if item.type == .file {
+            let fileCount = item.fileURLs.count
+            if fileCount > 1 {
+                parts.append("\(fileCount) files")
+            }
+        }
+
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder
