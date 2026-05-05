@@ -94,6 +94,36 @@ final class ClipboardArchivePipelineTests: XCTestCase {
         XCTAssertEqual(pasteboard.dataValue(forType: .pdf, at: 0), pdfData)
     }
 
+    func test_writePlainTextToPasteboard_WhenArchiveExists_WritesOnlyStringRepresentation() throws {
+        let pdfData = makePDFData()
+        let item = NSPasteboardItem()
+        XCTAssertTrue(item.setString("hello from pdf", forType: .string))
+        XCTAssertTrue(item.setData(pdfData, forType: .pdf))
+
+        let archive = try makeArchive(from: [item])
+        let archiveURL = try persistArchive(archive)
+        defer { try? FileManager.default.removeItem(at: archiveURL) }
+
+        let clipItem = ClipItem(
+            type: .text,
+            hashValue: Hashing.sha256("hello from pdf"),
+            textContent: "hello from pdf",
+            textPreview: "hello from pdf",
+            pasteboardPath: try AppPaths.makeRelativePath(from: archiveURL)
+        )
+
+        let pasteboard = MockClipboardWritingPasteboard()
+        let executor = PasteExecutor(
+            permissionService: AccessibilityPermissionService(),
+            pasteboard: pasteboard
+        )
+
+        XCTAssertTrue(executor.writePlainTextToPasteboard(item: clipItem))
+        XCTAssertEqual(pasteboard.writtenItems.count, 1)
+        XCTAssertEqual(pasteboard.stringValue(forType: .string, at: 0), "hello from pdf")
+        XCTAssertNil(pasteboard.dataValue(forType: .pdf, at: 0))
+    }
+
     func test_writeToPasteboard_WhenFileArchiveExists_WritesFileURLItems() throws {
         let firstURL = URL(fileURLWithPath: "/tmp/archive-write-first.pdf")
         let secondURL = URL(fileURLWithPath: "/tmp/archive-write-second.txt")

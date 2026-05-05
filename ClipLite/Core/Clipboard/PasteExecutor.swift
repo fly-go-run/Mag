@@ -53,6 +53,18 @@ final class PasteExecutor {
             return .failed(reason: "Unable to write item into system pasteboard")
         }
 
+        return postPasteCommand(promptForPermissionIfNeeded: promptForPermissionIfNeeded)
+    }
+
+    func pastePlainText(item: ClipItem, promptForPermissionIfNeeded: Bool) -> PasteExecutionResult {
+        guard writePlainTextToPasteboard(item: item) else {
+            return .failed(reason: "Unable to write plain text into system pasteboard")
+        }
+
+        return postPasteCommand(promptForPermissionIfNeeded: promptForPermissionIfNeeded)
+    }
+
+    private func postPasteCommand(promptForPermissionIfNeeded: Bool) -> PasteExecutionResult {
         let trusted = permissionService.isTrusted(prompt: promptForPermissionIfNeeded)
         guard trusted else {
             return .copiedOnly(reason: .missingAccessibilityPermission)
@@ -63,6 +75,19 @@ final class PasteExecutor {
         }
 
         return .autoPasted
+    }
+
+    func writePlainTextToPasteboard(item: ClipItem) -> Bool {
+        guard let text = plainTextRepresentation(for: item) else {
+            return false
+        }
+
+        pasteboard.clearContents()
+        let success = pasteboard.setString(text, forType: .string)
+        if success {
+            onDidWritePasteboard?(pasteboard.changeCount)
+        }
+        return success
     }
 
     func writeToPasteboard(item: ClipItem) -> Bool {
@@ -127,6 +152,18 @@ final class PasteExecutor {
         }
 
         return success
+    }
+
+    private func plainTextRepresentation(for item: ClipItem) -> String? {
+        switch item.type {
+        case .text:
+            return item.textContent
+        case .file:
+            let paths = item.fileURLs.map(\.path)
+            return paths.isEmpty ? item.textPreview : paths.joined(separator: "\n")
+        case .image, .pdf:
+            return item.textPreview.isEmpty ? nil : item.textPreview
+        }
     }
 
     private func loadPasteboardArchive(for item: ClipItem) -> PasteboardArchive? {
