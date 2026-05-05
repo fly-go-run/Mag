@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 
 struct ClipboardTextPayload: Sendable {
     let text: String
@@ -19,6 +20,7 @@ struct ClipboardPDFPayload: Sendable {
     let width: Int
     let height: Int
     let archive: PasteboardArchive
+    let sourceURL: URL?
 }
 
 struct ClipboardFilePayload: Sendable {
@@ -39,8 +41,8 @@ struct ClipboardParser {
             return nil
         }
 
-        if let filePayload = parseFileURLs(from: archive) {
-            return .file(filePayload)
+        if let filePayload = parseFilePayload(from: archive) {
+            return filePayload
         }
 
         if let text = archive.plainText {
@@ -58,13 +60,36 @@ struct ClipboardParser {
         return nil
     }
 
-    private func parseFileURLs(from archive: PasteboardArchive) -> ClipboardFilePayload? {
+    private func parseFilePayload(from archive: PasteboardArchive) -> ClipboardPayload? {
         let fileURLs = archive.fileURLs
         guard !fileURLs.isEmpty else {
             return nil
         }
 
-        return ClipboardFilePayload(fileURLs: fileURLs, archive: archive)
+        if let pdfPayload = parseSinglePDFFile(from: fileURLs, archive: archive) {
+            return .pdf(pdfPayload)
+        }
+
+        return .file(ClipboardFilePayload(fileURLs: fileURLs, archive: archive))
+    }
+
+    private func parseSinglePDFFile(from fileURLs: [URL], archive: PasteboardArchive) -> ClipboardPDFPayload? {
+        guard fileURLs.count == 1,
+              let fileURL = fileURLs.first?.standardizedFileURL,
+              isPDFFile(fileURL),
+              let pdfData = try? Data(contentsOf: fileURL),
+              let image = NSImage(data: pdfData) else {
+            return nil
+        }
+
+        let size = pixelSize(for: image)
+        return ClipboardPDFPayload(
+            data: pdfData,
+            width: size.width,
+            height: size.height,
+            archive: archive,
+            sourceURL: fileURL
+        )
     }
 
     private func parsePDF(from archive: PasteboardArchive) -> ClipboardPDFPayload? {
@@ -78,7 +103,8 @@ struct ClipboardParser {
             data: pdfData,
             width: size.width,
             height: size.height,
-            archive: archive
+            archive: archive,
+            sourceURL: nil
         )
     }
 
@@ -137,6 +163,14 @@ struct ClipboardParser {
         let width = Int(max(1, round(size.width)))
         let height = Int(max(1, round(size.height)))
         return (width, height)
+    }
+
+    private func isPDFFile(_ url: URL) -> Bool {
+        if let contentType = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType {
+            return contentType.conforms(to: .pdf)
+        }
+
+        return url.pathExtension.caseInsensitiveCompare("pdf") == .orderedSame
     }
 
     static func normalizeText(_ text: String) -> String {

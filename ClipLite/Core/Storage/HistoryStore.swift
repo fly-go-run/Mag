@@ -180,6 +180,7 @@ final class HistoryStore: @unchecked Sendable {
         height: Int,
         archive: PasteboardArchive,
         settings: AppSettings,
+        sourceURL: URL? = nil,
         sourceApp: ClipSourceApp? = nil
     ) -> SaveClipResult {
         queue.sync {
@@ -216,7 +217,7 @@ final class HistoryStore: @unchecked Sendable {
                     hashValue: hash,
                     sourceApp: sourceApp,
                     textContent: nil,
-                    textPreview: "PDF \(width)x\(height)",
+                    textPreview: pdfPreview(width: width, height: height, sourceURL: sourceURL),
                     binaryPath: binaryRelativePath,
                     thumbnailPath: thumbnailRelativePath,
                     pasteboardPath: pasteboardRelativePath,
@@ -240,6 +241,14 @@ final class HistoryStore: @unchecked Sendable {
                 return .failed("PDF storage failed: \(error)")
             }
         }
+    }
+
+    private func pdfPreview(width: Int, height: Int, sourceURL: URL?) -> String {
+        if let fileName = sourceURL?.lastPathComponent, !fileName.isEmpty {
+            return fileName
+        }
+
+        return "PDF \(width)x\(height)"
     }
 
     func saveFileClip(
