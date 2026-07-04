@@ -19,10 +19,8 @@ struct ClipboardPanelView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredItemID: UUID?
     @State private var pendingPreviewTask: Task<Void, Never>?
-    @State private var pendingPreviewDismissTask: Task<Void, Never>?
     @State private var pendingHoverSuppressionTask: Task<Void, Never>?
     @State private var isHoverSelectionSuppressed = false
-    @State private var isHoveringDetail = false
     @State private var scrollEventMonitor: Any?
 
     var body: some View {
@@ -34,14 +32,6 @@ struct ClipboardPanelView: View {
                     .frame(width: Self.detailWidth, alignment: .leading)
                     .padding(.top, 22)
                     .transition(.opacity.combined(with: .move(edge: .trailing)))
-                    .onHover { hovering in
-                        isHoveringDetail = hovering
-                        if hovering {
-                            cancelPendingPreviewDismiss()
-                        } else if hoveredItemID == nil {
-                            schedulePreviewDismiss(for: item.id)
-                        }
-                    }
             } else {
                 Spacer()
                     .frame(width: Self.detailWidth)
@@ -115,11 +105,9 @@ struct ClipboardPanelView: View {
                 }
 
                 Divider()
-                    .overlay(adaptive(Color.white.opacity(0.08), Color.black.opacity(0.08)))
+                    .overlay(Color.primary.opacity(0.06))
 
                 footer
-
-                hintBar
             }
             .onChange(of: viewModel.keyboardNavigationTick) { _ in
                 handleKeyboardNavigationSelectionChange(scrollProxy: scrollProxy)
@@ -142,41 +130,37 @@ struct ClipboardPanelView: View {
     private func row(item: ClipItem, index: Int) -> some View {
         let selected = viewModel.selectedIndex == index
 
-        HStack(spacing: 8) {
-            // Number label
-            shortcutLabel(index: index, selected: selected)
-                .frame(width: 26)
-
-            // Icon/Thumbnail
+        HStack(spacing: 9) {
             leadingView(for: item, selected: selected)
 
-            // Content
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1.5) {
                 Text(highlightedPreview(for: item))
-                    .font(.system(size: 12, weight: .regular))
+                    .font(.system(size: 12.5))
                     .lineLimit(1)
-                    .foregroundStyle(selected ? Color.white : adaptive(Color.white.opacity(0.9), Color.primary.opacity(0.88)))
+                    .foregroundStyle(selected ? Color.white : Color.primary)
                     .multilineTextAlignment(.leading)
 
                 Text(rowMetadataLine(for: item))
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 10.5))
                     .lineLimit(1)
-                    .foregroundStyle(selected ? Color.white.opacity(0.72) : adaptive(Color.white.opacity(0.44), Color.black.opacity(0.48)))
+                    .foregroundStyle(selected ? Color.white.opacity(0.75) : Color.secondary)
             }
 
-            Spacer()
+            Spacer(minLength: 4)
 
             if item.pinned {
                 Image(systemName: "pin.fill")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(selected ? Color.white.opacity(0.9) : Color.orange.opacity(0.85))
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(selected ? Color.white.opacity(0.9) : Color.orange.opacity(0.8))
             }
+
+            shortcutLabel(index: index, selected: selected)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 9)
         .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(selected ? Color.blue.opacity(0.85) : Color.clear)
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(rowBackground(selected: selected, hovered: hoveredItemID == item.id))
         )
         .contentShape(Rectangle())
         .onTapGesture {
@@ -290,36 +274,51 @@ struct ClipboardPanelView: View {
         return parts.joined(separator: " · ")
     }
 
+    private func rowBackground(selected: Bool, hovered: Bool) -> Color {
+        if selected {
+            return Color.accentColor
+        }
+        if hovered {
+            return Color.primary.opacity(0.05)
+        }
+        return .clear
+    }
+
     @ViewBuilder
     private func leadingView(for item: ClipItem, selected: Bool) -> some View {
-        if item.type.supportsVisualPreview {
-            let image = viewModel.thumbnail(for: item)
-            let fallbackSymbol = item.type == .pdf ? "doc.fill" : "photo"
-
-            Group {
-                if let image {
-                    Image(nsImage: image)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFill()
-                } else {
-                    Image(systemName: fallbackSymbol)
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(selected ? Color.white.opacity(0.9) : adaptive(Color.white.opacity(0.6), Color.black.opacity(0.55)))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            .frame(width: 30, height: 30)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(selected ? adaptive(Color.white.opacity(0.15), Color.black.opacity(0.12)) : adaptive(Color.white.opacity(0.05), Color.black.opacity(0.06)))
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        if item.type.supportsVisualPreview, let image = viewModel.thumbnail(for: item) {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFill()
+                .frame(width: 28, height: 28)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
+                )
         } else {
-            Image(systemName: item.type == .file ? "doc.on.doc.fill" : "doc.text.fill")
-                .font(.system(size: 18, weight: .regular))
-                .foregroundStyle(selected ? Color.white.opacity(0.95) : adaptive(Color.white.opacity(0.7), Color.black.opacity(0.65)))
-                .frame(width: 30, height: 30)
+            Image(systemName: symbolName(for: item.type))
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(selected ? Color.white.opacity(0.9) : Color.secondary)
+                .frame(width: 28, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(selected ? Color.white.opacity(0.14) : Color.primary.opacity(0.05))
+                )
+        }
+    }
+
+    private func symbolName(for type: ClipType) -> String {
+        switch type {
+        case .text:
+            return "text.alignleft"
+        case .image:
+            return "photo"
+        case .pdf:
+            return "doc.richtext"
+        case .file:
+            return "folder"
         }
     }
 
@@ -327,51 +326,53 @@ struct ClipboardPanelView: View {
     private func shortcutLabel(index: Int, selected: Bool) -> some View {
         if index < 9 {
             Text("⌘\(index + 1)")
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(selected ? Color.white.opacity(0.95) : adaptive(Color.white.opacity(0.4), Color.black.opacity(0.4)))
-        } else {
-            Color.clear
-                .frame(width: 1, height: 1)
+                .font(.system(size: 10, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(selected ? Color.white.opacity(0.8) : Color.secondary.opacity(0.65))
         }
     }
 
     private var footer: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 5) {
-                filterButton(title: "All", filter: .all)
-                filterButton(title: "Text", filter: .text)
-                filterButton(title: "Image", filter: .image)
-                filterButton(title: "PDF", filter: .pdf)
-                filterButton(title: "File", filter: .file)
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                HStack(spacing: 2) {
+                    filterButton(title: "All", filter: .all)
+                    filterButton(title: "Text", filter: .text)
+                    filterButton(title: "Image", filter: .image)
+                    filterButton(title: "PDF", filter: .pdf)
+                    filterButton(title: "File", filter: .file)
+                }
+
+                Spacer(minLength: 8)
+
+                searchBar
             }
+            .padding(.horizontal, 9)
+            .padding(.top, 7)
+            .padding(.bottom, 5)
 
-            Spacer()
-
-            searchBar
+            hintBar
+                .padding(.bottom, 5)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(adaptive(Color.black.opacity(0.3), Color.black.opacity(0.04)))
+        .background(Color.primary.opacity(0.035))
     }
 
     private var hintBar: some View {
         Text(hintText)
-            .font(.system(size: 9.5, weight: .medium))
-            .foregroundStyle(adaptive(Color.white.opacity(0.38), Color.black.opacity(0.4)))
+            .font(.system(size: 9.5))
+            .foregroundStyle(Color.secondary.opacity(0.8))
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.vertical, 3)
-            .background(adaptive(Color.black.opacity(0.3), Color.black.opacity(0.04)))
     }
 
     private var hintText: String {
         if viewModel.isSearchFieldFocused {
-            return "↩ Paste    ⇧↩ Plain Text    ⌘1–9 Quick Paste    ⎋ Exit Search"
+            return "↩ Paste  ·  ⌘1–9 Quick Paste  ·  ⎋ Exit"
         }
         if viewModel.previewedItemID != nil {
-            return "Space Close Preview    ↩ Paste    ⌫ Delete    ⎋ Close"
+            return "Space Close Preview  ·  ↩ Paste  ·  ⎋ Close"
         }
-        return "↩ Paste    ⇧↩ Plain    ⌘↩ Copy    Space Preview    ⌘P Pin    ⌫ Delete    ⇥ Filter"
+        return "↩ Paste  ·  ⇧↩ Plain  ·  Space Preview  ·  ⌘P Pin  ·  ⌫ Delete"
     }
 
     @ViewBuilder
@@ -379,15 +380,17 @@ struct ClipboardPanelView: View {
         let isActive = viewModel.activeFilter == filter
 
         Text(title)
-            .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(isActive ? adaptive(Color.white, Color.blue.opacity(0.9)) : adaptive(Color.white.opacity(0.62), Color.black.opacity(0.63)))
-            .padding(.horizontal, 5)
+            .font(.system(size: 11, weight: isActive ? .semibold : .regular))
+            .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 7)
             .padding(.vertical, 3.5)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isActive ? adaptive(Color.white.opacity(0.08), Color.blue.opacity(0.14)) : Color.clear)
+                Capsule(style: .continuous)
+                    .fill(isActive ? Color.accentColor.opacity(0.14) : Color.clear)
             )
-            .contentShape(Rectangle())
+            .contentShape(Capsule(style: .continuous))
             .onTapGesture {
                 viewModel.setFilter(filter)
             }
@@ -397,13 +400,13 @@ struct ClipboardPanelView: View {
         let searching = !viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let filtering = viewModel.activeFilter != .all
 
-        return VStack(spacing: 12) {
+        return VStack(spacing: 10) {
             Image(systemName: searching ? "magnifyingglass" : "doc.on.clipboard")
-                .font(.system(size: 28, weight: .medium))
-                .foregroundStyle(adaptive(Color.white.opacity(0.5), Color.black.opacity(0.45)))
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(Color.secondary.opacity(0.7))
             Text(searching ? "No Results" : (filtering ? "No Items of This Type" : "No Clipboard History"))
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(adaptive(Color.white.opacity(0.85), Color.black.opacity(0.86)))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.primary)
             Text(
                 searching
                     ? "Nothing in history matches \"\(viewModel.searchText)\""
@@ -411,8 +414,8 @@ struct ClipboardPanelView: View {
                         ? "Try another filter or copy something new"
                         : "Copy text, PDF, file, or image, then press \(viewModel.hotkeyDisplayName)")
             )
-            .font(.system(size: 12.5))
-            .foregroundStyle(adaptive(Color.white.opacity(0.55), Color.black.opacity(0.56)))
+            .font(.system(size: 12))
+            .foregroundStyle(Color.secondary)
             .multilineTextAlignment(.center)
             .lineLimit(2)
             .padding(.horizontal, 24)
@@ -422,61 +425,55 @@ struct ClipboardPanelView: View {
 
     private var backgroundLayer: some View {
         ZStack {
-            VisualEffectView(material: colorScheme == .dark ? .hudWindow : .popover, blendingMode: .withinWindow)
-            LinearGradient(
-                colors: colorScheme == .dark
-                    ? [Color.black.opacity(0.26), Color.black.opacity(0.45)]
-                    : [Color.white.opacity(0.78), Color(red: 0.90, green: 0.93, blue: 0.98).opacity(0.8)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            VisualEffectView(material: colorScheme == .dark ? .hudWindow : .popover, blendingMode: .behindWindow)
+            (colorScheme == .dark ? Color.black.opacity(0.18) : Color.white.opacity(0.35))
         }
     }
 
     private var searchBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(isSearchFieldFocused ? Color.blue : adaptive(Color.white.opacity(0.5), Color.black.opacity(0.5)))
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(isSearchFieldFocused ? Color.accentColor : Color.secondary)
 
             TextField("Search", text: searchTextBinding)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(.system(size: 11.5))
                 .focused($isSearchFieldFocused)
                 .onSubmit {
                     onConfirmSelection()
                 }
-                .frame(width: 92)
+                .frame(width: 88)
 
             if !viewModel.searchText.isEmpty {
                 Button {
                     viewModel.updateSearchText("")
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(adaptive(Color.white.opacity(0.4), Color.black.opacity(0.35)))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.secondary.opacity(0.7))
                 }
                 .buttonStyle(.plain)
                 .help("Clear search")
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(adaptive(Color.black.opacity(0.4), Color.black.opacity(0.06)))
+            Capsule(style: .continuous)
+                .fill(Color.primary.opacity(0.06))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(isSearchFieldFocused ? Color.blue.opacity(0.6) : adaptive(Color.white.opacity(0.15), Color.black.opacity(0.14)), lineWidth: 1.5)
+            Capsule(style: .continuous)
+                .stroke(isSearchFieldFocused ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .contentShape(Capsule(style: .continuous))
         .onTapGesture {
             DispatchQueue.main.async {
                 isSearchFieldFocused = true
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: isSearchFieldFocused)
+        .animation(.easeInOut(duration: 0.15), value: isSearchFieldFocused)
     }
 
     @ViewBuilder
@@ -510,36 +507,54 @@ struct ClipboardPanelView: View {
                     }
                 }
 
-                ScrollView {
-                    Group {
-                        if let linkURL {
-                            Link(destination: linkURL) {
-                                Text(content)
-                                    .font(.system(size: 13.5, weight: .medium))
-                                    .underline()
-                                    .foregroundStyle(Color.blue)
-                                    .multilineTextAlignment(.leading)
-                            }
-                        } else {
-                            Text(content)
-                                .font(looksLikeCode(content)
-                                    ? .system(size: 12.5, weight: .regular, design: .monospaced)
-                                    : .system(size: 14, weight: .semibold))
-                                .foregroundStyle(adaptive(Color.white, Color.black.opacity(0.88)))
-                                .multilineTextAlignment(.leading)
-                                .textSelection(.enabled)
-                        }
+                if isLongContent(content) {
+                    ScrollView {
+                        detailTextView(content: content, linkURL: linkURL)
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 250)
+                } else {
+                    detailTextView(content: content, linkURL: linkURL)
                 }
-                .frame(maxHeight: 242, alignment: .top)
 
-                Text(detailSubtitle(for: item))
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(adaptive(Color.white.opacity(0.72), Color.black.opacity(0.58)))
+                HStack(spacing: 4) {
+                    Image(systemName: symbolName(for: item.type))
+                        .font(.system(size: 9.5, weight: .medium))
+                    Text(detailSubtitle(for: item))
+                        .font(.system(size: 10.5))
+                }
+                .foregroundStyle(Color.secondary)
             }
         }
+    }
+
+    private func isLongContent(_ content: String) -> Bool {
+        content.count > 280 || content.filter { $0 == "\n" }.count > 9
+    }
+
+    @ViewBuilder
+    private func detailTextView(content: String, linkURL: URL?) -> some View {
+        Group {
+            if let linkURL {
+                Link(destination: linkURL) {
+                    Text(content)
+                        .font(.system(size: 13))
+                        .underline()
+                        .foregroundStyle(Color.accentColor)
+                        .multilineTextAlignment(.leading)
+                }
+            } else {
+                Text(content)
+                    .font(looksLikeCode(content)
+                        ? .system(size: 12, design: .monospaced)
+                        : .system(size: 13))
+                    .foregroundStyle(Color.primary)
+                    .multilineTextAlignment(.leading)
+                    .textSelection(.enabled)
+                    .lineSpacing(2)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func parsedLink(from content: String) -> URL? {
@@ -598,68 +613,68 @@ struct ClipboardPanelView: View {
         let previewSize = imagePreviewSize(for: item, image: previewImage)
 
         return bubbleContainer(contentWidth: previewSize.width) {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(adaptive(Color.black.opacity(0.28), Color.black.opacity(0.08)))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
 
                     if let image = previewImage {
                         Image(nsImage: image)
                             .resizable()
                             .interpolation(.high)
                             .scaledToFit()
-                            .padding(6)
+                            .padding(5)
                     } else {
                         ProgressView()
                             .controlSize(.small)
-                            .tint(adaptive(.white.opacity(0.8), .black.opacity(0.45)))
                     }
                 }
                 .frame(width: previewSize.width, height: previewSize.height)
+
+                HStack(spacing: 4) {
+                    Image(systemName: symbolName(for: item.type))
+                        .font(.system(size: 9.5, weight: .medium))
+                    Text(imageSubtitle(for: item))
+                        .font(.system(size: 10.5))
+                }
+                .foregroundStyle(Color.secondary)
             }
         }
+    }
+
+    private func imageSubtitle(for item: ClipItem) -> String {
+        var parts: [String] = []
+        if let width = item.imageWidth, let height = item.imageHeight {
+            parts.append("\(width)×\(height)")
+        }
+        if let fileSize = item.fileSize, fileSize > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file))
+        }
+        parts.append(item.createdAt.formatted(date: .omitted, time: .shortened))
+        return parts.joined(separator: " · ")
     }
 
     private func bubbleContainer<Content: View>(
         contentWidth: CGFloat? = nil,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        let bubbleTint = adaptive(
-            Color(red: 0.18, green: 0.22, blue: 0.30).opacity(0.42),
-            Color(red: 0.90, green: 0.94, blue: 0.99).opacity(0.84)
-        )
-        let bubbleStroke = adaptive(Color.white.opacity(0.16), Color.black.opacity(0.12))
-
-        return HStack(spacing: 0) {
-            ZStack {
-                VisualEffectView(material: .popover, blendingMode: .withinWindow)
-                BubblePointer().fill(bubbleTint)
-            }
-            .clipShape(BubblePointer())
-            .frame(width: 12, height: 18)
-            .overlay(
-                BubblePointer()
-                    .stroke(bubbleStroke, lineWidth: 1)
+        content()
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(width: contentWidth.map { $0 + 28 }, alignment: .leading)
+            .frame(maxWidth: contentWidth == nil ? Self.detailWidth - 12 : nil, alignment: .leading)
+            .background(
+                ZStack {
+                    VisualEffectView(material: .popover, blendingMode: .behindWindow)
+                    (colorScheme == .dark ? Color.black.opacity(0.14) : Color.white.opacity(0.4))
+                }
             )
-
-            content()
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-                .frame(width: contentWidth.map { $0 + 28 }, alignment: .leading)
-                .frame(maxWidth: contentWidth == nil ? Self.detailWidth - 12 : nil, alignment: .leading)
-                .background(
-                    ZStack {
-                        VisualEffectView(material: .popover, blendingMode: .withinWindow)
-                        bubbleTint
-                    }
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(bubbleStroke, lineWidth: 1)
-                )
-        }
-        .shadow(color: adaptive(.black.opacity(0.18), .black.opacity(0.1)), radius: 6, x: 0, y: 2)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color.primary.opacity(0.1), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.3 : 0.14), radius: 14, x: 0, y: 5)
     }
 
     private func detailTitle(for item: ClipItem) -> String {
@@ -678,7 +693,12 @@ struct ClipboardPanelView: View {
     }
 
     private func detailSubtitle(for item: ClipItem) -> String {
-        "\(typeLabel(for: item.type)) • \(item.createdAt.formatted(date: .omitted, time: .shortened))"
+        var parts = [typeLabel(for: item.type)]
+        if let content = item.textContent, item.type == .text {
+            parts.append("\(content.count) chars")
+        }
+        parts.append(item.createdAt.formatted(date: .omitted, time: .shortened))
+        return parts.joined(separator: " · ")
     }
 
     private func typeLabel(for type: ClipType) -> String {
@@ -756,7 +776,6 @@ struct ClipboardPanelView: View {
 
     private func handleHover(isHovering: Bool, itemID: UUID, index: Int) {
         if isHovering {
-            cancelPendingPreviewDismiss()
             guard !isHoverSelectionSuppressed else {
                 return
             }
@@ -770,38 +789,10 @@ struct ClipboardPanelView: View {
             hoveredItemID = nil
         }
 
+        // Once shown, the preview stays (so the pointer can move into it to
+        // scroll or select text). Hovering another row replaces it; Esc,
+        // Space, or closing the panel dismisses it.
         cancelPendingPreviewTask()
-
-        // Dismiss with a grace period so the pointer can travel into the
-        // detail bubble, which is interactive (scroll/select/click links).
-        if viewModel.previewedItemID == itemID {
-            schedulePreviewDismiss(for: itemID)
-        }
-    }
-
-    private func schedulePreviewDismiss(for itemID: UUID) {
-        cancelPendingPreviewDismiss()
-        pendingPreviewDismissTask = Task { @MainActor in
-            do {
-                try await Task.sleep(nanoseconds: 280_000_000)
-            } catch {
-                return
-            }
-            guard !Task.isCancelled else {
-                return
-            }
-            if isHoveringDetail || hoveredItemID != nil {
-                return
-            }
-            if viewModel.previewedItemID == itemID {
-                viewModel.clearPreview()
-            }
-        }
-    }
-
-    private func cancelPendingPreviewDismiss() {
-        pendingPreviewDismissTask?.cancel()
-        pendingPreviewDismissTask = nil
     }
 
     private func schedulePreview(for itemID: UUID, requireHoverMatch: Bool) {
@@ -825,9 +816,7 @@ struct ClipboardPanelView: View {
 
     private func clearPreviewState() {
         hoveredItemID = nil
-        isHoveringDetail = false
         cancelPendingPreviewTask()
-        cancelPendingPreviewDismiss()
         viewModel.clearPreview()
     }
 
