@@ -135,7 +135,7 @@ final class SQLiteManager {
             hash_value,
             pinned
         FROM clip_history
-        WHERE hash_value = ?
+        WHERE hash_value = ? AND type != 3
         ORDER BY created_at DESC
         LIMIT 1;
         """
@@ -287,6 +287,7 @@ final class SQLiteManager {
             hash_value,
             pinned
         FROM clip_history
+        WHERE type != 3
         ORDER BY pinned DESC, created_at DESC
         LIMIT ?;
         """
@@ -370,6 +371,7 @@ final class SQLiteManager {
             source_bundle_id, source_app_name, created_at, hash_value, pinned
         FROM clip_history
         WHERE rowid IN (SELECT rowid FROM clip_search WHERE clip_search MATCH ?)
+            AND type != 3
         ORDER BY pinned DESC, created_at DESC
         LIMIT ?;
         """
@@ -401,7 +403,8 @@ final class SQLiteManager {
             thumbnail_path, pasteboard_path, file_size, image_width, image_height,
             source_bundle_id, source_app_name, created_at, hash_value, pinned
         FROM clip_history
-        WHERE content LIKE ? ESCAPE '\\' OR text_preview LIKE ? ESCAPE '\\'
+        WHERE (content LIKE ? ESCAPE '\\' OR text_preview LIKE ? ESCAPE '\\')
+            AND type != 3
         ORDER BY pinned DESC, created_at DESC
         LIMIT ?;
         """

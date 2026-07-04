@@ -67,13 +67,6 @@ final class ClipboardMonitor: NSObject {
                         sourceURL: pdf.sourceURL,
                         sourceApp: sourceApp
                     )
-                case .file(let file):
-                    return historyStore.saveFileClip(
-                        fileURLs: file.fileURLs,
-                        archive: file.archive,
-                        settings: settings,
-                        sourceApp: sourceApp
-                    )
                 }
             },
             pollingInterval: pollingInterval,

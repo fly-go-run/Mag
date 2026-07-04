@@ -9,7 +9,6 @@ final class ClipboardPanelViewModel: ObservableObject {
         case text
         case image
         case pdf
-        case file
 
         func matches(_ item: ClipItem) -> Bool {
             switch self {
@@ -21,8 +20,6 @@ final class ClipboardPanelViewModel: ObservableObject {
                 return item.type == .image
             case .pdf:
                 return item.type == .pdf
-            case .file:
-                return item.type == .file
             }
         }
     }

@@ -40,8 +40,8 @@ final class ClipboardArchivePipelineTests: XCTestCase {
         XCTAssertEqual(payload.archive.firstData(matching: PasteboardArchive.pdfTypes), pdfData)
     }
 
-    func test_parse_WhenPasteboardContainsFileURLs_ReturnsFilePayload() {
-        let firstURL = URL(fileURLWithPath: "/tmp/archive-pipeline-first.pdf")
+    func test_parse_WhenPasteboardContainsGenericFileURLs_IsIgnored() {
+        let firstURL = URL(fileURLWithPath: "/tmp/archive-pipeline-first.zip")
         let secondURL = URL(fileURLWithPath: "/tmp/archive-pipeline-second.txt")
         let firstItem = NSPasteboardItem()
         let secondItem = NSPasteboardItem()
@@ -52,12 +52,31 @@ final class ClipboardArchivePipelineTests: XCTestCase {
         let parser = ClipboardParser()
         let pasteboard = MockClipboardReadingPasteboard(items: [firstItem, secondItem])
 
-        guard case .file(let payload) = parser.parse(from: pasteboard) else {
-            XCTFail("Expected file payload")
+        XCTAssertNil(parser.parse(from: pasteboard))
+    }
+
+    func test_parse_WhenPasteboardContainsSingleMarkdownFileURL_ReturnsTextPayload() throws {
+        let markdown = "# Title\n\nSome **markdown** body.\n"
+        let mdURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("archive-pipeline-\(UUID().uuidString).md")
+        try markdown.write(to: mdURL, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: mdURL) }
+
+        let item = NSPasteboardItem()
+        XCTAssertTrue(item.setString(mdURL.absoluteString, forType: .fileURL))
+
+        let parser = ClipboardParser()
+        let pasteboard = MockClipboardReadingPasteboard(items: [item])
+
+        guard case .text(let payload) = parser.parse(from: pasteboard) else {
+            XCTFail("Expected text payload for markdown file")
             return
         }
 
-        XCTAssertEqual(payload.fileURLs, [firstURL, secondURL])
+        XCTAssertEqual(payload.text, markdown)
+        // The rebuilt archive pastes the document text, not the file reference.
+        XCTAssertEqual(payload.archive.plainText, markdown)
+        XCTAssertTrue(payload.archive.fileURLs.isEmpty)
     }
 
     func test_parse_WhenPasteboardContainsSinglePDFFileURL_ReturnsPDFPayload() throws {

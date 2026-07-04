@@ -259,56 +259,6 @@ final class HistoryStore: @unchecked Sendable {
         return "PDF \(width)x\(height)"
     }
 
-    func saveFileClip(
-        fileURLs: [URL],
-        archive: PasteboardArchive,
-        settings: AppSettings,
-        sourceApp: ClipSourceApp? = nil
-    ) -> SaveClipResult {
-        queue.sync {
-            let normalizedURLs = fileURLs.map(\.standardizedFileURL)
-            guard !normalizedURLs.isEmpty else {
-                return .ignored("No file URLs")
-            }
-
-            guard let encodedURLs = ClipItem.encodeFileURLs(normalizedURLs) else {
-                return .failed("Failed to encode file URLs")
-            }
-
-            do {
-                let hash = Hashing.sha256(encodedURLs)
-
-                if settings.ignoreConsecutiveDuplicates,
-                    let bumped = try bumpDuplicate(hash: hash, sourceApp: sourceApp) {
-                    return .updated(bumped)
-                }
-
-                let clipID = UUID()
-                let archiveData = try archive.encodedData()
-                let pasteboardRelativePath = try fileStorage.savePasteboardArchive(data: archiveData, id: clipID)
-                let item = ClipItem(
-                    id: clipID,
-                    type: .file,
-                    hashValue: hash,
-                    sourceApp: sourceApp,
-                    textContent: encodedURLs,
-                    textPreview: filePreview(for: normalizedURLs),
-                    pasteboardPath: pasteboardRelativePath
-                )
-
-                do {
-                    try sqlite.insertClip(item)
-                    return .inserted(item)
-                } catch {
-                    fileStorage.delete(relativePath: pasteboardRelativePath)
-                    return .failed("SQLite write failed: \(error)")
-                }
-            } catch {
-                return .failed("File storage failed: \(error)")
-            }
-        }
-    }
-
     private func bumpDuplicate(hash: String, sourceApp: ClipSourceApp?) throws -> ClipItem? {
         guard let existing = try sqlite.fetchClip(hashValue: hash) else {
             return nil
@@ -491,20 +441,6 @@ final class HistoryStore: @unchecked Sendable {
 
             return deleted
         }
-    }
-
-    private func filePreview(for fileURLs: [URL]) -> String {
-        let names = fileURLs.map(\.lastPathComponent).filter { !$0.isEmpty }
-
-        guard let firstName = names.first else {
-            return "Files"
-        }
-
-        if names.count == 1 {
-            return firstName
-        }
-
-        return "\(firstName) +\(names.count - 1) files"
     }
 
     private func deleteFiles(for record: CleanupRecord) {
