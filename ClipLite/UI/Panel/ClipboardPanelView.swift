@@ -98,6 +98,13 @@ struct ClipboardPanelView: View {
     private var panelSurface: some View {
         ScrollViewReader { scrollProxy in
             VStack(spacing: 0) {
+                searchHeader
+
+                filterRow
+
+                Divider()
+                    .overlay(Color.primary.opacity(0.06))
+
                 if viewModel.items.isEmpty {
                     emptyState
                 } else {
@@ -117,7 +124,8 @@ struct ClipboardPanelView: View {
                 Divider()
                     .overlay(Color.primary.opacity(0.06))
 
-                footer
+                hintBar
+                    .padding(.vertical, 4)
             }
             .onChange(of: viewModel.keyboardNavigationTick) { _ in
                 handleKeyboardNavigationSelectionChange(scrollProxy: scrollProxy)
@@ -342,29 +350,55 @@ struct ClipboardPanelView: View {
         }
     }
 
-    private var footer: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                HStack(spacing: 2) {
-                    filterButton(title: "All", filter: .all)
-                    filterButton(title: "Text", filter: .text)
-                    filterButton(title: "Image", filter: .image)
-                    filterButton(title: "PDF", filter: .pdf)
-                    filterButton(title: "File", filter: .file)
+    private var searchHeader: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(isSearchFieldFocused ? Color.accentColor : Color.secondary)
+
+            TextField("Search clipboard history", text: searchTextBinding)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused($isSearchFieldFocused)
+                .onSubmit {
+                    onConfirmSelection()
                 }
 
-                Spacer(minLength: 8)
-
-                searchBar
+            if !viewModel.searchText.isEmpty {
+                Button {
+                    viewModel.updateSearchText("")
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.secondary.opacity(0.7))
+                }
+                .buttonStyle(.plain)
+                .help("Clear search")
             }
-            .padding(.horizontal, 9)
-            .padding(.top, 7)
-            .padding(.bottom, 5)
-
-            hintBar
-                .padding(.bottom, 5)
         }
-        .background(Color.primary.opacity(0.035))
+        .padding(.horizontal, 13)
+        .padding(.top, 11)
+        .padding(.bottom, 8)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            DispatchQueue.main.async {
+                isSearchFieldFocused = true
+            }
+        }
+    }
+
+    private var filterRow: some View {
+        HStack(spacing: 3) {
+            filterButton(title: "All", filter: .all)
+            filterButton(title: "Text", filter: .text)
+            filterButton(title: "Image", filter: .image)
+            filterButton(title: "PDF", filter: .pdf)
+            filterButton(title: "File", filter: .file)
+
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
     }
 
     private var hintBar: some View {
@@ -373,6 +407,7 @@ struct ClipboardPanelView: View {
             .foregroundStyle(Color.secondary.opacity(0.8))
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .center)
+            .transaction { $0.animation = nil }
     }
 
     private var hintText: String {
@@ -440,51 +475,6 @@ struct ClipboardPanelView: View {
         }
     }
 
-    private var searchBar: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(isSearchFieldFocused ? Color.accentColor : Color.secondary)
-
-            TextField("Search", text: searchTextBinding)
-                .textFieldStyle(.plain)
-                .font(.system(size: 11.5))
-                .focused($isSearchFieldFocused)
-                .onSubmit {
-                    onConfirmSelection()
-                }
-                .frame(width: 88)
-
-            if !viewModel.searchText.isEmpty {
-                Button {
-                    viewModel.updateSearchText("")
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.secondary.opacity(0.7))
-                }
-                .buttonStyle(.plain)
-                .help("Clear search")
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(
-            Capsule(style: .continuous)
-                .fill(Color.primary.opacity(0.06))
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .stroke(isSearchFieldFocused ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
-        )
-        .contentShape(Capsule(style: .continuous))
-        .onTapGesture {
-            DispatchQueue.main.async {
-                isSearchFieldFocused = true
-            }
-        }
-        .animation(.easeInOut(duration: 0.15), value: isSearchFieldFocused)
-    }
 
     @ViewBuilder
     private func detailPane(for item: ClipItem) -> some View {
