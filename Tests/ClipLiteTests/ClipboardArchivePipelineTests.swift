@@ -5,6 +5,23 @@ import XCTest
 
 @MainActor
 final class ClipboardArchivePipelineTests: XCTestCase {
+    private var tempDirectory: URL!
+
+    override func setUpWithError() throws {
+        tempDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ClipLiteArchiveTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
+        AppPaths.rootDirectoryOverride = tempDirectory
+    }
+
+    override func tearDownWithError() throws {
+        AppPaths.rootDirectoryOverride = nil
+        if let tempDirectory {
+            try? FileManager.default.removeItem(at: tempDirectory)
+        }
+        tempDirectory = nil
+    }
+
     func test_parse_WhenPasteboardContainsTextAndPDF_PrefersTextAndPreservesPDFArchive() throws {
         let pdfData = makePDFData()
         let item = NSPasteboardItem()
