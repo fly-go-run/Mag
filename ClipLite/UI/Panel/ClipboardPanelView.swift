@@ -131,7 +131,7 @@ struct ClipboardPanelView: View {
         HStack(spacing: 8) {
             // Number label
             shortcutLabel(index: index, selected: selected)
-                .frame(width: 21)
+                .frame(width: 26)
 
             // Icon/Thumbnail
             leadingView(for: item, selected: selected)
@@ -234,8 +234,8 @@ struct ClipboardPanelView: View {
     @ViewBuilder
     private func shortcutLabel(index: Int, selected: Bool) -> some View {
         if index < 9 {
-            Text("\(index + 1)")
-                .font(.system(size: 13, weight: .medium, design: .rounded))
+            Text("⌘\(index + 1)")
+                .font(.system(size: 11, weight: .medium, design: .rounded))
                 .foregroundStyle(selected ? Color.white.opacity(0.95) : adaptive(Color.white.opacity(0.4), Color.black.opacity(0.4)))
         } else {
             Color.clear

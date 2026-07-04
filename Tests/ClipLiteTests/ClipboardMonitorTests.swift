@@ -10,8 +10,11 @@ final class ClipboardMonitorTests: XCTestCase {
 
         let monitor = ClipboardMonitor(
             clipboardSource: source,
-            parsePayload: {
-                source.currentPayload
+            capturePayload: {
+                source.currentArchive
+            },
+            classifyPayload: { archive in
+                ClipboardParser().parse(archive: archive)
             },
             sourceAppProvider: {
                 ClipSourceApp(bundleIdentifier: "com.example.Source", localizedName: "Source")
@@ -58,10 +61,10 @@ final class ClipboardMonitorTests: XCTestCase {
     }
 }
 
-private final class MockClipboardSource: ClipboardChangeSource {
+private final class MockClipboardSource: ClipboardChangeSource, @unchecked Sendable {
     private let lock = NSLock()
     private var internalChangeCount = 0
-    private var internalPayload: ClipboardPayload?
+    private var internalArchive: PasteboardArchive?
 
     var changeCount: Int {
         lock.lock()
@@ -69,10 +72,10 @@ private final class MockClipboardSource: ClipboardChangeSource {
         return internalChangeCount
     }
 
-    var currentPayload: ClipboardPayload? {
+    var currentArchive: PasteboardArchive? {
         lock.lock()
         defer { lock.unlock() }
-        return internalPayload
+        return internalArchive
     }
 
     func copyText(_ text: String) {
@@ -82,8 +85,8 @@ private final class MockClipboardSource: ClipboardChangeSource {
         let pasteboardItem = NSPasteboardItem()
         pasteboardItem.setString(text, forType: .string)
         let archivedItem = ArchivedPasteboardItem(pasteboardItem: pasteboardItem)
-        internalPayload = archivedItem.map {
-            .text(ClipboardTextPayload(text: text, archive: PasteboardArchive(items: [$0])))
+        internalArchive = archivedItem.map {
+            PasteboardArchive(items: [$0])
         }
     }
 }

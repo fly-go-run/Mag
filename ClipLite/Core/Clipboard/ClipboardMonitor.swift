@@ -9,7 +9,8 @@ final class ClipboardMonitor: NSObject {
     var settingsProvider: (() -> AppSettings)?
 
     private let clipboardSource: ClipboardChangeSource
-    private let parsePayload: () -> ClipboardPayload?
+    private let capturePayload: () -> PasteboardArchive?
+    private let classifyPayload: @Sendable (PasteboardArchive) -> ClipboardPayload?
     private let sourceAppProvider: () -> ClipSourceApp?
     private let savePayload: @Sendable (ClipboardPayload, AppSettings, ClipSourceApp?) -> SaveClipResult
     private let pollingInterval: TimeInterval
@@ -34,7 +35,8 @@ final class ClipboardMonitor: NSObject {
     ) {
         self.init(
             clipboardSource: pasteboard,
-            parsePayload: { parser.parse(from: pasteboard) },
+            capturePayload: { PasteboardArchive.capture(from: pasteboard) },
+            classifyPayload: { parser.parse(archive: $0) },
             sourceAppProvider: {
                 Self.frontmostSourceApp()
             },
@@ -53,7 +55,6 @@ final class ClipboardMonitor: NSObject {
                         width: image.width,
                         height: image.height,
                         format: image.format,
-                        archive: image.archive,
                         settings: settings,
                         sourceApp: sourceApp
                     )
@@ -62,7 +63,6 @@ final class ClipboardMonitor: NSObject {
                         data: pdf.data,
                         width: pdf.width,
                         height: pdf.height,
-                        archive: pdf.archive,
                         settings: settings,
                         sourceURL: pdf.sourceURL,
                         sourceApp: sourceApp
@@ -84,7 +84,8 @@ final class ClipboardMonitor: NSObject {
 
     init(
         clipboardSource: ClipboardChangeSource,
-        parsePayload: @escaping () -> ClipboardPayload?,
+        capturePayload: @escaping () -> PasteboardArchive?,
+        classifyPayload: @escaping @Sendable (PasteboardArchive) -> ClipboardPayload?,
         sourceAppProvider: @escaping () -> ClipSourceApp? = { nil },
         savePayload: @escaping @Sendable (ClipboardPayload, AppSettings, ClipSourceApp?) -> SaveClipResult,
         pollingInterval: TimeInterval = 0.12,
@@ -92,7 +93,8 @@ final class ClipboardMonitor: NSObject {
         burstPollIterations: Int = 16
     ) {
         self.clipboardSource = clipboardSource
-        self.parsePayload = parsePayload
+        self.capturePayload = capturePayload
+        self.classifyPayload = classifyPayload
         self.sourceAppProvider = sourceAppProvider
         self.savePayload = savePayload
         self.pollingInterval = max(0.05, pollingInterval)
@@ -113,7 +115,9 @@ final class ClipboardMonitor: NSObject {
             userInfo: nil,
             repeats: true
         )
-        timer?.tolerance = min(0.01, pollingInterval * 0.2)
+        // Generous tolerance lets the system coalesce timer wakeups; burst polling
+        // keeps capture latency low once a change is detected.
+        timer?.tolerance = pollingInterval * 0.3
 
         Logger.info("Clipboard monitor started with interval: \(pollingInterval)s")
     }
@@ -157,20 +161,28 @@ final class ClipboardMonitor: NSObject {
             return
         }
 
-        let sourceApp = sourceAppProvider()
-        guard let payload = parsePayload() else {
+        guard let archive = capturePayload() else {
             scheduleBurstPolling()
             return
         }
 
+        let sourceApp = sourceAppProvider()
         let settings = settingsProvider?() ?? .default
+        let classifyPayload = self.classifyPayload
         let savePayload = self.savePayload
         processingQueue.async {
+            guard let payload = classifyPayload(archive) else {
+                return
+            }
+
             let result = savePayload(payload, settings, sourceApp)
 
             switch result {
             case .inserted(let item):
                 Logger.debug("Inserted clip id=\(item.id), type=\(item.type)")
+                NotificationCenter.default.post(name: .clipLiteDidInsertClip, object: item)
+            case .updated(let item):
+                Logger.debug("Bumped duplicate clip id=\(item.id) to top")
                 NotificationCenter.default.post(name: .clipLiteDidInsertClip, object: item)
             case .ignored(let reason):
                 Logger.debug("Ignored clip: \(reason)")

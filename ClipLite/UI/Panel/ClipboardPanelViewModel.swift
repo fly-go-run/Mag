@@ -71,6 +71,19 @@ final class ClipboardPanelViewModel: ObservableObject {
         applyFilter(keepCurrentSelection: true)
     }
 
+    func upsertItem(_ item: ClipItem, limit: Int? = nil) {
+        allItems.removeAll { $0.id == item.id }
+        allItems.insert(item, at: 0)
+
+        if let limit, allItems.count > limit {
+            allItems.removeLast(allItems.count - limit)
+            trimCachesForCurrentItems()
+        }
+
+        totalItemCount = allItems.count
+        applyFilter(keepCurrentSelection: true)
+    }
+
     func removeItem(id: UUID) {
         let previousSelectedIndex = selectedIndex
         allItems.removeAll { $0.id == id }

@@ -8,6 +8,7 @@ struct AppSettings: Codable, Equatable {
     var maxRetentionDays: Int
     var ignoreConsecutiveDuplicates: Bool
     var ignoreWhitespaceText: Bool
+    var restoreClipboardAfterPaste: Bool
 
     static let `default` = AppSettings(
         launchAtLogin: false,
@@ -16,7 +17,8 @@ struct AppSettings: Codable, Equatable {
         maxItemCount: 300,
         maxRetentionDays: 30,
         ignoreConsecutiveDuplicates: true,
-        ignoreWhitespaceText: true
+        ignoreWhitespaceText: true,
+        restoreClipboardAfterPaste: true
     )
 
     enum CodingKeys: String, CodingKey {
@@ -27,6 +29,7 @@ struct AppSettings: Codable, Equatable {
         case maxRetentionDays
         case ignoreConsecutiveDuplicates
         case ignoreWhitespaceText
+        case restoreClipboardAfterPaste
     }
 
     init(
@@ -36,7 +39,8 @@ struct AppSettings: Codable, Equatable {
         maxItemCount: Int,
         maxRetentionDays: Int,
         ignoreConsecutiveDuplicates: Bool,
-        ignoreWhitespaceText: Bool
+        ignoreWhitespaceText: Bool,
+        restoreClipboardAfterPaste: Bool
     ) {
         self.launchAtLogin = launchAtLogin
         self.hotkeyPreset = hotkeyPreset
@@ -45,6 +49,7 @@ struct AppSettings: Codable, Equatable {
         self.maxRetentionDays = maxRetentionDays
         self.ignoreConsecutiveDuplicates = ignoreConsecutiveDuplicates
         self.ignoreWhitespaceText = ignoreWhitespaceText
+        self.restoreClipboardAfterPaste = restoreClipboardAfterPaste
     }
 
     init(from decoder: Decoder) throws {
@@ -56,5 +61,6 @@ struct AppSettings: Codable, Equatable {
         maxRetentionDays = try container.decode(Int.self, forKey: .maxRetentionDays)
         ignoreConsecutiveDuplicates = try container.decode(Bool.self, forKey: .ignoreConsecutiveDuplicates)
         ignoreWhitespaceText = try container.decode(Bool.self, forKey: .ignoreWhitespaceText)
+        restoreClipboardAfterPaste = try container.decodeIfPresent(Bool.self, forKey: .restoreClipboardAfterPaste) ?? true
     }
 }

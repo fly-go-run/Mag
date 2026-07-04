@@ -3,15 +3,23 @@ import Foundation
 
 enum SaveClipResult {
     case inserted(ClipItem)
+    case updated(ClipItem)
     case ignored(String)
     case failed(String)
 }
 
 final class HistoryStore: @unchecked Sendable {
+    // Oversized payloads are skipped entirely to keep disk and memory usage bounded.
+    static let maxBinaryPayloadBytes = 50 * 1024 * 1024
+    static let maxTextPayloadBytes = 5 * 1024 * 1024
+
     private let sqlite: SQLiteManager
+    // Separate read-only connection (WAL) so panel queries never wait behind large writes.
+    private let readSqlite: SQLiteManager?
     private let fileStorage: FileStorage
     private let thumbnailGenerator: ThumbnailGenerator
     private let queue = DispatchQueue(label: "com.cliplite.history.store")
+    private let readQueue = DispatchQueue(label: "com.cliplite.history.store.read", qos: .userInitiated)
 
     init(
         databasePath: String? = nil,
@@ -31,6 +39,7 @@ final class HistoryStore: @unchecked Sendable {
 
         sqlite = try SQLiteManager(path: resolvedDatabasePath)
         try sqlite.initializeSchema()
+        readSqlite = try? SQLiteManager(path: resolvedDatabasePath, readOnly: true)
         self.fileStorage = fileStorage
         self.thumbnailGenerator = thumbnailGenerator
     }
@@ -68,17 +77,20 @@ final class HistoryStore: @unchecked Sendable {
                 return .ignored("Empty or whitespace-only text")
             }
 
+            guard normalized.utf8.count <= Self.maxTextPayloadBytes else {
+                return .ignored("Text payload exceeds size limit")
+            }
+
             do {
-                let clipID = UUID()
-                let archiveData = try archive.encodedData()
                 let hash = Hashing.sha256(normalized)
 
                 if settings.ignoreConsecutiveDuplicates,
-                    let latestHash = try sqlite.fetchLatestHash(),
-                    latestHash == hash {
-                    return .ignored("Consecutive duplicate")
+                    let bumped = try bumpDuplicate(hash: hash, sourceApp: sourceApp) {
+                    return .updated(bumped)
                 }
 
+                let clipID = UUID()
+                let archiveData = try archive.encodedData()
                 let pasteboardRelativePath = try fileStorage.savePasteboardArchive(data: archiveData, id: clipID)
 
                 let item = ClipItem(
@@ -109,23 +121,23 @@ final class HistoryStore: @unchecked Sendable {
         width: Int,
         height: Int,
         format: ClipboardImageFormat,
-        archive: PasteboardArchive,
         settings: AppSettings,
         sourceApp: ClipSourceApp? = nil
     ) -> SaveClipResult {
         queue.sync {
+            guard data.count <= Self.maxBinaryPayloadBytes else {
+                return .ignored("Image payload exceeds size limit")
+            }
+
             do {
-                let clipID = UUID()
-                let archiveData = try archive.encodedData()
                 let hash = Hashing.sha256(data)
 
                 if settings.ignoreConsecutiveDuplicates,
-                    let latestHash = try sqlite.fetchLatestHash(),
-                    latestHash == hash {
-                    return .ignored("Consecutive duplicate")
+                    let bumped = try bumpDuplicate(hash: hash, sourceApp: sourceApp) {
+                    return .updated(bumped)
                 }
 
-                let pasteboardRelativePath = try fileStorage.savePasteboardArchive(data: archiveData, id: clipID)
+                let clipID = UUID()
                 let originalRelativePath = try fileStorage.saveOriginalImage(
                     data: data,
                     id: clipID,
@@ -151,7 +163,6 @@ final class HistoryStore: @unchecked Sendable {
                     textPreview: preview,
                     imagePath: originalRelativePath,
                     thumbnailPath: thumbnailRelativePath,
-                    pasteboardPath: pasteboardRelativePath,
                     fileSize: Int64(data.count),
                     imageWidth: width,
                     imageHeight: height
@@ -161,7 +172,6 @@ final class HistoryStore: @unchecked Sendable {
                     try sqlite.insertClip(item)
                     return .inserted(item)
                 } catch {
-                    fileStorage.delete(relativePath: pasteboardRelativePath)
                     fileStorage.delete(relativePath: originalRelativePath)
                     if let thumbnailRelativePath {
                         fileStorage.delete(relativePath: thumbnailRelativePath)
@@ -178,24 +188,24 @@ final class HistoryStore: @unchecked Sendable {
         data: Data,
         width: Int,
         height: Int,
-        archive: PasteboardArchive,
         settings: AppSettings,
         sourceURL: URL? = nil,
         sourceApp: ClipSourceApp? = nil
     ) -> SaveClipResult {
         queue.sync {
+            guard data.count <= Self.maxBinaryPayloadBytes else {
+                return .ignored("PDF payload exceeds size limit")
+            }
+
             do {
-                let clipID = UUID()
-                let archiveData = try archive.encodedData()
                 let hash = Hashing.sha256(data)
 
                 if settings.ignoreConsecutiveDuplicates,
-                    let latestHash = try sqlite.fetchLatestHash(),
-                    latestHash == hash {
-                    return .ignored("Consecutive duplicate")
+                    let bumped = try bumpDuplicate(hash: hash, sourceApp: sourceApp) {
+                    return .updated(bumped)
                 }
 
-                let pasteboardRelativePath = try fileStorage.savePasteboardArchive(data: archiveData, id: clipID)
+                let clipID = UUID()
                 let binaryRelativePath = try fileStorage.saveBinaryPayload(
                     data: data,
                     id: clipID,
@@ -220,7 +230,6 @@ final class HistoryStore: @unchecked Sendable {
                     textPreview: pdfPreview(width: width, height: height, sourceURL: sourceURL),
                     binaryPath: binaryRelativePath,
                     thumbnailPath: thumbnailRelativePath,
-                    pasteboardPath: pasteboardRelativePath,
                     fileSize: Int64(data.count),
                     imageWidth: width,
                     imageHeight: height
@@ -230,7 +239,6 @@ final class HistoryStore: @unchecked Sendable {
                     try sqlite.insertClip(item)
                     return .inserted(item)
                 } catch {
-                    fileStorage.delete(relativePath: pasteboardRelativePath)
                     fileStorage.delete(relativePath: binaryRelativePath)
                     if let thumbnailRelativePath {
                         fileStorage.delete(relativePath: thumbnailRelativePath)
@@ -268,16 +276,15 @@ final class HistoryStore: @unchecked Sendable {
             }
 
             do {
-                let clipID = UUID()
-                let archiveData = try archive.encodedData()
                 let hash = Hashing.sha256(encodedURLs)
 
                 if settings.ignoreConsecutiveDuplicates,
-                    let latestHash = try sqlite.fetchLatestHash(),
-                    latestHash == hash {
-                    return .ignored("Consecutive duplicate")
+                    let bumped = try bumpDuplicate(hash: hash, sourceApp: sourceApp) {
+                    return .updated(bumped)
                 }
 
+                let clipID = UUID()
+                let archiveData = try archive.encodedData()
                 let pasteboardRelativePath = try fileStorage.savePasteboardArchive(data: archiveData, id: clipID)
                 let item = ClipItem(
                     id: clipID,
@@ -302,6 +309,16 @@ final class HistoryStore: @unchecked Sendable {
         }
     }
 
+    private func bumpDuplicate(hash: String, sourceApp: ClipSourceApp?) throws -> ClipItem? {
+        guard let existing = try sqlite.fetchClip(hashValue: hash) else {
+            return nil
+        }
+
+        let bumped = existing.bumped(at: Date(), sourceApp: sourceApp ?? existing.sourceApp)
+        try sqlite.touchClip(id: bumped.id.uuidString, createdAt: bumped.createdAt, sourceApp: sourceApp)
+        return bumped
+    }
+
     func fetchRecent(limit: Int = 200) -> [ClipItem] {
         queue.sync {
             do {
@@ -309,6 +326,19 @@ final class HistoryStore: @unchecked Sendable {
             } catch {
                 Logger.error("Fetch recent clips failed: \(error)")
                 return []
+            }
+        }
+    }
+
+    func fetchRecentAsync(limit: Int = 200, completion: @escaping @Sendable ([ClipItem]) -> Void) {
+        let targetQueue = readSqlite != nil ? readQueue : queue
+        targetQueue.async { [self] in
+            let manager = readSqlite ?? sqlite
+            do {
+                completion(try manager.fetchRecent(limit: limit))
+            } catch {
+                Logger.error("Async fetch recent clips failed: \(error)")
+                completion([])
             }
         }
     }
