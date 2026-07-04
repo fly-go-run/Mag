@@ -27,7 +27,9 @@ final class AppCoordinator {
     private lazy var panelController = ClipboardPanelController(
         viewModel: viewModel,
         onConfirmSelection: { [weak self] in self?.handleConfirmSelection() },
-        onDeleteItem: { [weak self] item in self?.handleDeleteItem(item) }
+        onDeleteItem: { [weak self] item in self?.handleDeleteItem(item) },
+        onTogglePin: { [weak self] item in self?.handleTogglePin(item) },
+        onCopyItemPlainText: { [weak self] item in self?.handleCopyItemPlainText(item) }
     )
     private lazy var keyRouter = PanelKeyEventRouter(
         onMoveUp: { [weak self] in self?.handleMoveSelectionUp() },
@@ -44,6 +46,7 @@ final class AppCoordinator {
         onEscape: { [weak self] in self?.handleEscape() },
         onClose: { [weak self] in self?.hidePanel() },
         onOpenSettings: { [weak self] in self?.handleOpenSettingsShortcut() ?? false },
+        onTogglePin: { [weak self] in self?.handleTogglePinSelection() ?? false },
         isSearchFieldFocused: { [weak self] in self?.viewModel.isSearchFieldFocused ?? false }
     )
 
@@ -125,6 +128,18 @@ final class AppCoordinator {
             let store = try HistoryStore()
             historyStore = store
             cleanupService = CleanupService(historyStore: store)
+
+            viewModel.searchExecutor = { [weak self] keyword, completion in
+                guard let self, let historyStore = self.historyStore else {
+                    completion([])
+                    return
+                }
+                let limit = HistoryFetchPolicy.fetchLimit(
+                    maxItemCount: self.settingsManager.settings.maxItemCount
+                )
+                historyStore.searchAsync(keyword: keyword, limit: limit, completion: completion)
+            }
+
             refreshItemsFromStore()
 
             let monitor = ClipboardMonitor(
@@ -165,6 +180,14 @@ final class AppCoordinator {
 
             cleanupService?.runNow(settings: settingsManager.settings, reason: "startup")
             activeCleanupPolicy = StorageCleanupPolicy(settings: settingsManager.settings)
+
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 10) { [weak store] in
+                guard let store else { return }
+                let deleted = store.collectOrphanFiles()
+                if deleted > 0 {
+                    Logger.info("Orphan file GC removed \(deleted) files")
+                }
+            }
         } catch {
             Logger.error("Failed to initialize storage: \(error)")
             loadMockDataFallback()
@@ -476,6 +499,42 @@ final class AppCoordinator {
 
         NSSound.beep()
         return true
+    }
+
+    private func handleCopyItemPlainText(_ item: ClipItem) {
+        hidePanel()
+        pendingPasteTask?.cancel()
+        pendingPasteTask = nil
+
+        guard pasteExecutor.writePlainTextToPasteboard(item: item) else {
+            NSSound.beep()
+            pasteFeedbackController.show(message: "Copy failed. Clipboard was not updated.")
+            return
+        }
+
+        pasteFeedbackController.show(message: "Copied as plain text.")
+    }
+
+    private func handleTogglePinSelection() -> Bool {
+        guard let selectedItem = viewModel.selectedItem else {
+            NSSound.beep()
+            return true
+        }
+
+        handleTogglePin(selectedItem)
+        return true
+    }
+
+    private func handleTogglePin(_ item: ClipItem) {
+        let newPinned = !item.pinned
+        if let historyStore {
+            guard historyStore.setPinned(id: item.id, pinned: newPinned) else {
+                NSSound.beep()
+                return
+            }
+        }
+
+        viewModel.updatePinned(id: item.id, pinned: newPinned)
     }
 
     private func handleDeleteSelection() -> Bool {

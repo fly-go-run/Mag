@@ -13,6 +13,8 @@ struct ClipboardPanelView: View {
     @ObservedObject var viewModel: ClipboardPanelViewModel
     let onConfirmSelection: () -> Void
     let onDeleteItem: (ClipItem) -> Void
+    let onTogglePin: (ClipItem) -> Void
+    let onCopyItemPlainText: (ClipItem) -> Void
     @FocusState private var isSearchFieldFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredItemID: UUID?
@@ -138,7 +140,7 @@ struct ClipboardPanelView: View {
 
             // Content
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.textPreview)
+                Text(highlightedPreview(for: item))
                     .font(.system(size: 12, weight: .regular))
                     .lineLimit(1)
                     .foregroundStyle(selected ? Color.white : adaptive(Color.white.opacity(0.9), Color.primary.opacity(0.88)))
@@ -151,6 +153,12 @@ struct ClipboardPanelView: View {
             }
 
             Spacer()
+
+            if item.pinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(selected ? Color.white.opacity(0.9) : Color.orange.opacity(0.85))
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -170,9 +178,81 @@ struct ClipboardPanelView: View {
             onConfirmSelection()
         })
         .contextMenu {
-            Button("Delete") {
+            Button("Paste") {
+                if viewModel.select(index: index) {
+                    onConfirmSelection()
+                }
+            }
+            Button("Copy as Plain Text") {
+                onCopyItemPlainText(item)
+            }
+
+            Divider()
+
+            Button(item.pinned ? "Unpin" : "Pin") {
+                onTogglePin(item)
+            }
+            if let revealURL = revealTargetURL(for: item) {
+                Button("Reveal in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([revealURL])
+                }
+            }
+
+            Divider()
+
+            Button("Delete", role: .destructive) {
                 onDeleteItem(item)
             }
+        }
+    }
+
+    private func highlightedPreview(for item: ClipItem) -> AttributedString {
+        let keyword = viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else {
+            return AttributedString(item.textPreview)
+        }
+
+        // If the truncated preview misses the match, show a snippet around the first hit.
+        var source = item.textPreview
+        if source.range(of: keyword, options: [.caseInsensitive]) == nil,
+           let content = item.textContent,
+           let matchRange = content.range(of: keyword, options: [.caseInsensitive]) {
+            source = matchSnippet(around: matchRange, in: content)
+        }
+
+        var attributed = AttributedString(source)
+        var searchStart = attributed.startIndex
+        while searchStart < attributed.endIndex,
+              let range = attributed[searchStart...].range(of: keyword, options: [.caseInsensitive]) {
+            attributed[range].backgroundColor = Color.yellow.opacity(0.4)
+            attributed[range].font = .system(size: 12, weight: .bold)
+            searchStart = range.upperBound
+        }
+
+        return attributed
+    }
+
+    private func matchSnippet(around range: Range<String.Index>, in content: String) -> String {
+        let contextStart = content.index(range.lowerBound, offsetBy: -20, limitedBy: content.startIndex)
+            ?? content.startIndex
+        var snippet = String(content[contextStart...].prefix(140))
+            .replacingOccurrences(of: "\n", with: " ⏎ ")
+        if contextStart > content.startIndex {
+            snippet = "…" + snippet
+        }
+        return snippet
+    }
+
+    private func revealTargetURL(for item: ClipItem) -> URL? {
+        switch item.type {
+        case .file:
+            return item.fileURLs.first
+        case .image:
+            return item.imagePath.flatMap { try? AppPaths.resolveRelativePath($0) }
+        case .pdf:
+            return item.binaryPath.flatMap { try? AppPaths.resolveRelativePath($0) }
+        case .text:
+            return nil
         }
     }
 
@@ -282,19 +362,28 @@ struct ClipboardPanelView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "doc.on.clipboard")
+        let searching = !viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let filtering = viewModel.activeFilter != .all
+
+        return VStack(spacing: 12) {
+            Image(systemName: searching ? "magnifyingglass" : "doc.on.clipboard")
                 .font(.system(size: 28, weight: .medium))
                 .foregroundStyle(adaptive(Color.white.opacity(0.5), Color.black.opacity(0.45)))
-            Text("No Clipboard History")
+            Text(searching ? "No Results" : (filtering ? "No Items of This Type" : "No Clipboard History"))
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(adaptive(Color.white.opacity(0.85), Color.black.opacity(0.86)))
-            Text("Copy text, PDF, file, or image, then press \(viewModel.hotkeyDisplayName)")
-                .font(.system(size: 12.5))
-                .foregroundStyle(adaptive(Color.white.opacity(0.55), Color.black.opacity(0.56)))
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .padding(.horizontal, 24)
+            Text(
+                searching
+                    ? "Nothing in history matches \"\(viewModel.searchText)\""
+                    : (filtering
+                        ? "Try another filter or copy something new"
+                        : "Copy text, PDF, file, or image, then press \(viewModel.hotkeyDisplayName)")
+            )
+            .font(.system(size: 12.5))
+            .foregroundStyle(adaptive(Color.white.opacity(0.55), Color.black.opacity(0.56)))
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .padding(.horizontal, 24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

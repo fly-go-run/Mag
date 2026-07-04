@@ -343,6 +343,30 @@ final class HistoryStore: @unchecked Sendable {
         }
     }
 
+    func search(keyword: String, limit: Int = 200) -> [ClipItem] {
+        queue.sync {
+            do {
+                return try sqlite.searchClips(keyword: keyword, limit: limit)
+            } catch {
+                Logger.error("Search failed: \(error)")
+                return []
+            }
+        }
+    }
+
+    func searchAsync(keyword: String, limit: Int = 200, completion: @escaping @Sendable ([ClipItem]) -> Void) {
+        let targetQueue = readSqlite != nil ? readQueue : queue
+        targetQueue.async { [self] in
+            let manager = readSqlite ?? sqlite
+            do {
+                completion(try manager.searchClips(keyword: keyword, limit: limit))
+            } catch {
+                Logger.error("Search failed: \(error)")
+                completion([])
+            }
+        }
+    }
+
     func cleanup(maxItemCount: Int, maxRetentionDays: Int) -> Int {
         queue.sync {
             let safeCount = max(1, maxItemCount)
@@ -358,6 +382,18 @@ final class HistoryStore: @unchecked Sendable {
             } catch {
                 Logger.error("Cleanup failed: \(error)")
                 return 0
+            }
+        }
+    }
+
+    func setPinned(id: UUID, pinned: Bool) -> Bool {
+        queue.sync {
+            do {
+                try sqlite.setPinned(id: id.uuidString, pinned: pinned)
+                return true
+            } catch {
+                Logger.error("Set pinned failed: \(error)")
+                return false
             }
         }
     }
@@ -390,6 +426,70 @@ final class HistoryStore: @unchecked Sendable {
                 Logger.error("Delete all clips failed: \(error)")
                 return 0
             }
+        }
+    }
+
+    /// Deletes payload files no clip references anymore (from crashes between
+    /// file write and DB insert). Files younger than `minimumAge` are kept so an
+    /// in-flight save is never swept.
+    func collectOrphanFiles(minimumAge: TimeInterval = 24 * 60 * 60) -> Int {
+        queue.sync {
+            let referenced: Set<String>
+            do {
+                referenced = try sqlite.fetchAllFileReferences()
+            } catch {
+                Logger.error("Orphan scan failed to read references: \(error)")
+                return 0
+            }
+
+            let directories: [URL]
+            do {
+                directories = [
+                    try AppPaths.originalImagesDirectory(),
+                    try AppPaths.thumbnailImagesDirectory(),
+                    try AppPaths.originalPayloadsDirectory(),
+                    try AppPaths.pasteboardArchivesDirectory(),
+                ]
+            } catch {
+                Logger.error("Orphan scan failed to resolve directories: \(error)")
+                return 0
+            }
+
+            let fileManager = FileManager.default
+            let cutoff = Date().addingTimeInterval(-minimumAge)
+            var deleted = 0
+
+            for directory in directories {
+                guard let files = try? fileManager.contentsOfDirectory(
+                    at: directory,
+                    includingPropertiesForKeys: [.contentModificationDateKey],
+                    options: [.skipsHiddenFiles]
+                ) else {
+                    continue
+                }
+
+                for fileURL in files {
+                    guard let relativePath = try? AppPaths.makeRelativePath(from: fileURL),
+                          !referenced.contains(relativePath) else {
+                        continue
+                    }
+
+                    let modified = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?
+                        .contentModificationDate ?? .distantPast
+                    guard modified < cutoff else {
+                        continue
+                    }
+
+                    do {
+                        try fileManager.removeItem(at: fileURL)
+                        deleted += 1
+                    } catch {
+                        Logger.warning("Failed to delete orphan file \(fileURL.path): \(error)")
+                    }
+                }
+            }
+
+            return deleted
         }
     }
 

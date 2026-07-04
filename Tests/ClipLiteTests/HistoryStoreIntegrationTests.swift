@@ -115,6 +115,74 @@ final class HistoryStoreIntegrationTests: XCTestCase {
         XCTAssertEqual(items[0].sourceApp, sourceApp)
     }
 
+    func test_searchClips_FindsMatchesAcrossFullHistory() throws {
+        let store = try makeStore()
+        let settings = settings(ignoreConsecutiveDuplicates: false, ignoreWhitespaceText: true)
+
+        let entries = [
+            "let historyStore = HistoryStore()",
+            "剪贴板历史工具的搜索测试",
+            "unrelated content here",
+            "SELECT * FROM clip_history;",
+        ]
+        for entry in entries {
+            guard case .inserted = store.saveTextClip(entry, settings: settings) else {
+                XCTFail("Expected insert to succeed")
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+
+        // FTS trigram path (>= 3 chars), case-insensitive.
+        let ftsResults = store.search(keyword: "historystore")
+        XCTAssertEqual(ftsResults.count, 1)
+        XCTAssertEqual(ftsResults.first?.textContent, "let historyStore = HistoryStore()")
+
+        // Short CJK query goes through the LIKE fallback.
+        let cjkResults = store.search(keyword: "搜索")
+        XCTAssertEqual(cjkResults.count, 1)
+        XCTAssertEqual(cjkResults.first?.textContent, "剪贴板历史工具的搜索测试")
+
+        // Longer CJK query uses FTS.
+        let cjkFTSResults = store.search(keyword: "剪贴板历史")
+        XCTAssertEqual(cjkFTSResults.count, 1)
+
+        // No match.
+        XCTAssertTrue(store.search(keyword: "nonexistent-keyword").isEmpty)
+    }
+
+    func test_setPinned_PinnedItemSortsFirstAndSurvivesCleanup() throws {
+        let store = try makeStore()
+        let settings = settings(ignoreConsecutiveDuplicates: false, ignoreWhitespaceText: true)
+
+        guard case .inserted(let pinnedTarget) = store.saveTextClip("keep-me", settings: settings) else {
+            XCTFail("Expected insert to succeed")
+            return
+        }
+
+        Thread.sleep(forTimeInterval: 0.02)
+
+        for index in 1...3 {
+            guard case .inserted = store.saveTextClip("newer-\(index)", settings: settings) else {
+                XCTFail("Expected insert \(index) to succeed")
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+
+        XCTAssertTrue(store.setPinned(id: pinnedTarget.id, pinned: true))
+
+        let items = store.fetchRecent(limit: 10)
+        XCTAssertEqual(items.first?.id, pinnedTarget.id)
+        XCTAssertTrue(items.first?.pinned ?? false)
+
+        // Cleanup keeps the pinned item even though it is the oldest and over the cap.
+        _ = store.cleanup(maxItemCount: 2, maxRetentionDays: 365)
+        let remaining = store.fetchRecent(limit: 10)
+        XCTAssertEqual(remaining.count, 3)
+        XCTAssertTrue(remaining.contains(where: { $0.id == pinnedTarget.id }))
+    }
+
     func test_cleanup_WhenMaxItemCountExceeded_DeletesOverflow() throws {
         let store = try makeStore()
         let settings = settings(ignoreConsecutiveDuplicates: false, ignoreWhitespaceText: true)

@@ -55,7 +55,8 @@ final class SQLiteManager {
             source_bundle_id TEXT,
             source_app_name TEXT,
             created_at REAL NOT NULL,
-            hash_value TEXT NOT NULL
+            hash_value TEXT NOT NULL,
+            pinned INTEGER NOT NULL DEFAULT 0
         );
 
         CREATE INDEX IF NOT EXISTS idx_clip_history_created_at
@@ -67,6 +68,51 @@ final class SQLiteManager {
         try execute(createSQL)
 
         try migrateMissingColumnsIfNeeded()
+        try initializeSearchIndex()
+    }
+
+    private func initializeSearchIndex() throws {
+        // Trigram tokenizer gives substring matching that also works for CJK text.
+        try execute("""
+        CREATE VIRTUAL TABLE IF NOT EXISTS clip_search USING fts5(
+            content,
+            content='clip_history',
+            content_rowid='rowid',
+            tokenize='trigram'
+        );
+
+        CREATE TRIGGER IF NOT EXISTS clip_history_search_insert
+        AFTER INSERT ON clip_history BEGIN
+            INSERT INTO clip_search(rowid, content)
+            VALUES (new.rowid, COALESCE(new.content, new.text_preview));
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS clip_history_search_delete
+        AFTER DELETE ON clip_history BEGIN
+            INSERT INTO clip_search(clip_search, rowid, content)
+            VALUES ('delete', old.rowid, COALESCE(old.content, old.text_preview));
+        END;
+        """)
+
+        if try scalarInt("SELECT COUNT(*) FROM clip_search;") !=
+            scalarInt("SELECT COUNT(*) FROM clip_history;") {
+            try execute("INSERT INTO clip_search(clip_search) VALUES('rebuild');")
+        }
+    }
+
+    private func scalarInt(_ sql: String) throws -> Int {
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw SQLiteError.prepareStatement(lastErrorMessage())
+        }
+
+        guard sqlite3_step(statement) == SQLITE_ROW else {
+            throw SQLiteError.execute(lastErrorMessage())
+        }
+
+        return Int(sqlite3_column_int64(statement, 0))
     }
 
     func fetchClip(hashValue: String) throws -> ClipItem? {
@@ -86,7 +132,8 @@ final class SQLiteManager {
             source_bundle_id,
             source_app_name,
             created_at,
-            hash_value
+            hash_value,
+            pinned
         FROM clip_history
         WHERE hash_value = ?
         ORDER BY created_at DESC
@@ -152,8 +199,9 @@ final class SQLiteManager {
             source_bundle_id,
             source_app_name,
             created_at,
-            hash_value
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            hash_value,
+            pinned
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """
 
         var statement: OpaquePointer?
@@ -194,6 +242,25 @@ final class SQLiteManager {
         bindText(statement, index: 13, value: item.sourceApp?.localizedName)
         sqlite3_bind_double(statement, 14, item.createdAt.timeIntervalSince1970)
         bindText(statement, index: 15, value: item.hashValue)
+        sqlite3_bind_int(statement, 16, item.pinned ? 1 : 0)
+
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw SQLiteError.execute(lastErrorMessage())
+        }
+    }
+
+    func setPinned(id: String, pinned: Bool) throws {
+        let sql = "UPDATE clip_history SET pinned = ? WHERE id = ?;"
+
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw SQLiteError.prepareStatement(lastErrorMessage())
+        }
+
+        sqlite3_bind_int(statement, 1, pinned ? 1 : 0)
+        bindText(statement, index: 2, value: id)
 
         guard sqlite3_step(statement) == SQLITE_DONE else {
             throw SQLiteError.execute(lastErrorMessage())
@@ -217,9 +284,10 @@ final class SQLiteManager {
             source_bundle_id,
             source_app_name,
             created_at,
-            hash_value
+            hash_value,
+            pinned
         FROM clip_history
-        ORDER BY created_at DESC
+        ORDER BY pinned DESC, created_at DESC
         LIMIT ?;
         """
 
@@ -263,6 +331,7 @@ final class SQLiteManager {
             createdAt: createdAt,
             hashValue: hashValue,
             sourceApp: sourceApp,
+            pinned: sqlite3_column_int(statement, 15) != 0,
             textContent: stringValue(statement, index: 2),
             textPreview: stringValue(statement, index: 3) ?? "",
             imagePath: stringValue(statement, index: 4),
@@ -275,13 +344,125 @@ final class SQLiteManager {
         )
     }
 
+    func searchClips(keyword: String, limit: Int) throws -> [ClipItem] {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return try fetchRecent(limit: limit)
+        }
+
+        // The trigram tokenizer cannot match queries shorter than 3 characters.
+        if trimmed.unicodeScalars.count >= 3 {
+            do {
+                return try searchClipsFTS(keyword: trimmed, limit: limit)
+            } catch {
+                Logger.warning("FTS search failed, falling back to LIKE: \(error)")
+            }
+        }
+
+        return try searchClipsLike(keyword: trimmed, limit: limit)
+    }
+
+    private func searchClipsFTS(keyword: String, limit: Int) throws -> [ClipItem] {
+        let sql = """
+        SELECT
+            id, type, content, text_preview, image_path, binary_path,
+            thumbnail_path, pasteboard_path, file_size, image_width, image_height,
+            source_bundle_id, source_app_name, created_at, hash_value, pinned
+        FROM clip_history
+        WHERE rowid IN (SELECT rowid FROM clip_search WHERE clip_search MATCH ?)
+        ORDER BY pinned DESC, created_at DESC
+        LIMIT ?;
+        """
+
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw SQLiteError.prepareStatement(lastErrorMessage())
+        }
+
+        let phrase = "\"" + keyword.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        bindText(statement, index: 1, value: phrase)
+        sqlite3_bind_int(statement, 2, Int32(limit))
+
+        var items: [ClipItem] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let item = clipItem(from: statement) {
+                items.append(item)
+            }
+        }
+        return items
+    }
+
+    private func searchClipsLike(keyword: String, limit: Int) throws -> [ClipItem] {
+        let sql = """
+        SELECT
+            id, type, content, text_preview, image_path, binary_path,
+            thumbnail_path, pasteboard_path, file_size, image_width, image_height,
+            source_bundle_id, source_app_name, created_at, hash_value, pinned
+        FROM clip_history
+        WHERE content LIKE ? ESCAPE '\\' OR text_preview LIKE ? ESCAPE '\\'
+        ORDER BY pinned DESC, created_at DESC
+        LIMIT ?;
+        """
+
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw SQLiteError.prepareStatement(lastErrorMessage())
+        }
+
+        let escaped = keyword
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        let pattern = "%\(escaped)%"
+        bindText(statement, index: 1, value: pattern)
+        bindText(statement, index: 2, value: pattern)
+        sqlite3_bind_int(statement, 3, Int32(limit))
+
+        var items: [ClipItem] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let item = clipItem(from: statement) {
+                items.append(item)
+            }
+        }
+        return items
+    }
+
+    func fetchAllFileReferences() throws -> Set<String> {
+        let sql = """
+        SELECT image_path, binary_path, thumbnail_path, pasteboard_path
+        FROM clip_history;
+        """
+
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw SQLiteError.prepareStatement(lastErrorMessage())
+        }
+
+        var references: Set<String> = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            for index: Int32 in 0...3 {
+                if let value = stringValue(statement, index: index) {
+                    references.insert(value)
+                }
+            }
+        }
+
+        return references
+    }
+
     func cleanup(maxItemCount: Int, cutoffDate: Date) throws -> [CleanupRecord] {
         var recordsByID: [String: CleanupRecord] = [:]
 
         let older = try fetchCleanupRecords(sql: """
             SELECT id, image_path, binary_path, thumbnail_path, pasteboard_path
             FROM clip_history
-            WHERE created_at < ?;
+            WHERE created_at < ? AND pinned = 0;
             """, bind: { statement in
             sqlite3_bind_double(statement, 1, cutoffDate.timeIntervalSince1970)
         })
@@ -293,6 +474,7 @@ final class SQLiteManager {
         let overflow = try fetchCleanupRecords(sql: """
             SELECT id, image_path, binary_path, thumbnail_path, pasteboard_path
             FROM clip_history
+            WHERE pinned = 0
             ORDER BY created_at DESC
             LIMIT -1 OFFSET ?;
             """, bind: { statement in
@@ -443,6 +625,9 @@ final class SQLiteManager {
         }
         if !existing.contains("source_app_name") {
             try execute("ALTER TABLE clip_history ADD COLUMN source_app_name TEXT;")
+        }
+        if !existing.contains("pinned") {
+            try execute("ALTER TABLE clip_history ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;")
         }
     }
 

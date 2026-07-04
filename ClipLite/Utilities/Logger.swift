@@ -1,24 +1,24 @@
 import Foundation
+import os
 
 enum Logger {
+    private static let logger = os.Logger(subsystem: "com.example.ClipLite", category: "app")
+
     static func debug(_ message: String) {
-        log(level: "DEBUG", message)
+        #if DEBUG
+        logger.debug("\(message, privacy: .public)")
+        #endif
     }
 
     static func info(_ message: String) {
-        log(level: "INFO", message)
+        logger.info("\(message, privacy: .public)")
     }
 
     static func warning(_ message: String) {
-        log(level: "WARN", message)
+        logger.warning("\(message, privacy: .public)")
     }
 
     static func error(_ message: String) {
-        log(level: "ERROR", message)
-    }
-
-    private static func log(level: String, _ message: String) {
-        let timestamp = ISO8601DateFormatter().string(from: Date())
-        print("[\(timestamp)] [\(level)] \(message)")
+        logger.error("\(message, privacy: .public)")
     }
 }

@@ -42,9 +42,19 @@ final class ClipboardPanelViewModel: ObservableObject {
     @Published private(set) var activeFilter: ItemFilter = .all
     @Published private(set) var hotkeyDisplayName = AppSettings.default.hotkeyPreset.displayName
 
+    // Injected by the coordinator; runs a full-history search off the main thread.
+    var searchExecutor: ((String, @escaping @Sendable ([ClipItem]) -> Void) -> Void)?
+
+    // Full-resolution previews are heavy; keep only a handful resident.
+    private static let maxPreviewCacheEntries = 12
+    private static let maxThumbnailCacheEntries = 300
+
     private var allItems: [ClipItem] = []
+    private var searchGeneration = 0
     private var loadingThumbnailIDs: Set<UUID> = []
     private var loadingPreviewIDs: Set<UUID> = []
+    private var previewCacheOrder: [UUID] = []
+    private var thumbnailCacheOrder: [UUID] = []
     private let thumbnailLoadQueue = DispatchQueue(
         label: "com.cliplite.panel.thumbnail-loader",
         qos: .userInitiated
@@ -73,7 +83,11 @@ final class ClipboardPanelViewModel: ObservableObject {
 
     func upsertItem(_ item: ClipItem, limit: Int? = nil) {
         allItems.removeAll { $0.id == item.id }
-        allItems.insert(item, at: 0)
+        // New and bumped items go to the top of their block; pinned items stay above.
+        let insertIndex = item.pinned
+            ? 0
+            : (allItems.firstIndex { !$0.pinned } ?? allItems.count)
+        allItems.insert(item, at: insertIndex)
 
         if let limit, allItems.count > limit {
             allItems.removeLast(allItems.count - limit)
@@ -81,6 +95,27 @@ final class ClipboardPanelViewModel: ObservableObject {
         }
 
         totalItemCount = allItems.count
+        applyFilter(keepCurrentSelection: true)
+    }
+
+    func updatePinned(id: UUID, pinned: Bool) {
+        guard let index = allItems.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+
+        let updated = allItems[index].withPinned(pinned)
+        allItems.remove(at: index)
+
+        if pinned {
+            allItems.insert(updated, at: 0)
+        } else {
+            let unpinnedStart = allItems.firstIndex { !$0.pinned } ?? allItems.count
+            let insertIndex = allItems[unpinnedStart...].firstIndex {
+                $0.createdAt < updated.createdAt
+            } ?? allItems.count
+            allItems.insert(updated, at: insertIndex)
+        }
+
         applyFilter(keepCurrentSelection: true)
     }
 
@@ -104,6 +139,8 @@ final class ClipboardPanelViewModel: ObservableObject {
         previewedItemID = nil
         thumbnailCache = [:]
         previewCache = [:]
+        thumbnailCacheOrder = []
+        previewCacheOrder = []
         loadingThumbnailIDs = []
         loadingPreviewIDs = []
     }
@@ -255,6 +292,7 @@ final class ClipboardPanelViewModel: ObservableObject {
         }
 
         if let cached = thumbnailCache[item.id] {
+            touchCacheEntry(id: item.id, order: &thumbnailCacheOrder)
             return cached
         }
 
@@ -268,6 +306,7 @@ final class ClipboardPanelViewModel: ObservableObject {
         }
 
         if let cached = previewCache[item.id] {
+            touchCacheEntry(id: item.id, order: &previewCacheOrder)
             return cached
         }
 
@@ -275,23 +314,78 @@ final class ClipboardPanelViewModel: ObservableObject {
         return thumbnailCache[item.id]
     }
 
+    private func touchCacheEntry(id: UUID, order: inout [UUID]) {
+        if let index = order.firstIndex(of: id) {
+            order.remove(at: index)
+        }
+        order.append(id)
+    }
+
+    private func storeThumbnail(_ image: NSImage, for id: UUID) {
+        thumbnailCache[id] = image
+        touchCacheEntry(id: id, order: &thumbnailCacheOrder)
+        while thumbnailCacheOrder.count > Self.maxThumbnailCacheEntries {
+            let evicted = thumbnailCacheOrder.removeFirst()
+            thumbnailCache.removeValue(forKey: evicted)
+        }
+    }
+
+    private func storePreview(_ image: NSImage, for id: UUID) {
+        previewCache[id] = image
+        touchCacheEntry(id: id, order: &previewCacheOrder)
+        while previewCacheOrder.count > Self.maxPreviewCacheEntries {
+            let evicted = previewCacheOrder.removeFirst()
+            previewCache.removeValue(forKey: evicted)
+        }
+    }
+
     private func applyFilter(keepCurrentSelection: Bool) {
-        let selectedID: UUID? = keepCurrentSelection ? selectedItem?.id : nil
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        var filtered = allItems.filter { activeFilter.matches($0) }
 
-        if !keyword.isEmpty {
-            filtered = filtered.filter { item in
-                if let textContent = item.textContent,
-                   textContent.localizedCaseInsensitiveContains(keyword) {
-                    return true
-                }
-
-                return item.textPreview.localizedCaseInsensitiveContains(keyword)
-            }
+        guard !keyword.isEmpty else {
+            searchGeneration += 1
+            presentItems(allItems.filter { activeFilter.matches($0) }, keepCurrentSelection: keepCurrentSelection)
+            return
         }
 
-        items = filtered
+        // Instant feedback from the in-memory window; the full-history DB search replaces it.
+        presentItems(inMemoryMatches(keyword: keyword), keepCurrentSelection: keepCurrentSelection)
+
+        guard let searchExecutor else {
+            return
+        }
+
+        searchGeneration += 1
+        let generation = searchGeneration
+        searchExecutor(keyword) { [weak self] results in
+            Task { @MainActor [weak self] in
+                guard let self, self.searchGeneration == generation else { return }
+                self.presentItems(
+                    results.filter { self.activeFilter.matches($0) },
+                    keepCurrentSelection: true
+                )
+            }
+        }
+    }
+
+    private func inMemoryMatches(keyword: String) -> [ClipItem] {
+        allItems.filter { item in
+            guard activeFilter.matches(item) else {
+                return false
+            }
+
+            if let textContent = item.textContent,
+               textContent.localizedCaseInsensitiveContains(keyword) {
+                return true
+            }
+
+            return item.textPreview.localizedCaseInsensitiveContains(keyword)
+        }
+    }
+
+    private func presentItems(_ newItems: [ClipItem], keepCurrentSelection: Bool) {
+        let selectedID: UUID? = keepCurrentSelection ? selectedItem?.id : nil
+        items = newItems
 
         if let selectedID,
            let matchedIndex = items.firstIndex(where: { $0.id == selectedID }) {
@@ -326,6 +420,8 @@ final class ClipboardPanelViewModel: ObservableObject {
         let validIDs = Set(allItems.map(\.id))
         thumbnailCache = thumbnailCache.filter { validIDs.contains($0.key) }
         previewCache = previewCache.filter { validIDs.contains($0.key) }
+        thumbnailCacheOrder = thumbnailCacheOrder.filter { validIDs.contains($0) }
+        previewCacheOrder = previewCacheOrder.filter { validIDs.contains($0) }
         loadingThumbnailIDs = Set(loadingThumbnailIDs.filter { validIDs.contains($0) })
         loadingPreviewIDs = Set(loadingPreviewIDs.filter { validIDs.contains($0) })
     }
@@ -352,7 +448,7 @@ final class ClipboardPanelViewModel: ObservableObject {
                 self.loadingThumbnailIDs.remove(itemID)
                 guard self.items.contains(where: { $0.id == itemID }) else { return }
                 if let image {
-                    self.thumbnailCache[itemID] = image
+                    self.storeThumbnail(image, for: itemID)
                 }
             }
         }
@@ -380,7 +476,7 @@ final class ClipboardPanelViewModel: ObservableObject {
                 self.loadingPreviewIDs.remove(itemID)
                 guard self.allItems.contains(where: { $0.id == itemID }) else { return }
                 if let image {
-                    self.previewCache[itemID] = image
+                    self.storePreview(image, for: itemID)
                 }
             }
         }

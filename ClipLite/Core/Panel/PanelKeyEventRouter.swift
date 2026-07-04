@@ -19,6 +19,7 @@ final class PanelKeyEventRouter {
     private let onEscape: () -> Void
     private let onClose: () -> Void
     private let onOpenSettings: () -> Bool
+    private let onTogglePin: () -> Bool
     private let isSearchFieldFocused: () -> Bool
 
     init(
@@ -36,6 +37,7 @@ final class PanelKeyEventRouter {
         onEscape: @escaping () -> Void,
         onClose: @escaping () -> Void,
         onOpenSettings: @escaping () -> Bool,
+        onTogglePin: @escaping () -> Bool,
         isSearchFieldFocused: @escaping () -> Bool
     ) {
         self.onMoveUp = onMoveUp
@@ -52,6 +54,7 @@ final class PanelKeyEventRouter {
         self.onEscape = onEscape
         self.onClose = onClose
         self.onOpenSettings = onOpenSettings
+        self.onTogglePin = onTogglePin
         self.isSearchFieldFocused = isSearchFieldFocused
     }
 
@@ -172,6 +175,8 @@ final class PanelKeyEventRouter {
             return true
         case ",":
             return onOpenSettings()
+        case "p":
+            return onTogglePin()
         default:
             return false
         }
