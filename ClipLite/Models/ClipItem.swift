@@ -18,6 +18,7 @@ struct ClipItem: Identifiable, Equatable {
     let createdAt: Date
     let hashValue: String
     let sourceApp: ClipSourceApp?
+    let pinned: Bool
 
     let textContent: String?
     let textPreview: String
@@ -36,6 +37,7 @@ struct ClipItem: Identifiable, Equatable {
         createdAt: Date = Date(),
         hashValue: String,
         sourceApp: ClipSourceApp? = nil,
+        pinned: Bool = false,
         textContent: String?,
         textPreview: String,
         imagePath: String? = nil,
@@ -51,6 +53,7 @@ struct ClipItem: Identifiable, Equatable {
         self.createdAt = createdAt
         self.hashValue = hashValue
         self.sourceApp = sourceApp
+        self.pinned = pinned
         self.textContent = textContent
         self.textPreview = textPreview
         self.imagePath = imagePath
@@ -71,6 +74,27 @@ extension ClipItem {
             createdAt: date,
             hashValue: hashValue,
             sourceApp: sourceApp,
+            pinned: pinned,
+            textContent: textContent,
+            textPreview: textPreview,
+            imagePath: imagePath,
+            binaryPath: binaryPath,
+            thumbnailPath: thumbnailPath,
+            pasteboardPath: pasteboardPath,
+            fileSize: fileSize,
+            imageWidth: imageWidth,
+            imageHeight: imageHeight
+        )
+    }
+
+    func withPinned(_ pinned: Bool) -> ClipItem {
+        ClipItem(
+            id: id,
+            type: type,
+            createdAt: createdAt,
+            hashValue: hashValue,
+            sourceApp: sourceApp,
+            pinned: pinned,
             textContent: textContent,
             textPreview: textPreview,
             imagePath: imagePath,
