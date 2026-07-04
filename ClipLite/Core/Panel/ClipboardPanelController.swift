@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 final class ClipboardPanelController: NSObject {
     private static let panelWidth: CGFloat = 748
-    private static let panelHeight: CGFloat = 372
+    private static let panelHeight: CGFloat = 480
 
     var onDidHide: (() -> Void)?
 

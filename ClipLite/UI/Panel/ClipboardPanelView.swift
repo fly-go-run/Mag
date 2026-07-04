@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ClipboardPanelView: View {
     private static let listWidth: CGFloat = 360
-    private static let panelHeight: CGFloat = 372
+    private static let panelHeight: CGFloat = 480
     private static let detailWidth: CGFloat = 380
     private static let totalWidth: CGFloat = listWidth + detailWidth + 8
     private static let previewHoverDelayNanoseconds: UInt64 = 400_000_000
@@ -151,18 +151,11 @@ struct ClipboardPanelView: View {
         HStack(spacing: 9) {
             leadingView(for: item, selected: selected)
 
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text(highlightedPreview(for: item))
-                    .font(.system(size: 12.5))
-                    .lineLimit(1)
-                    .foregroundStyle(selected ? Color.white : Color.primary)
-                    .multilineTextAlignment(.leading)
-
-                Text(rowMetadataLine(for: item))
-                    .font(.system(size: 10.5))
-                    .lineLimit(1)
-                    .foregroundStyle(selected ? Color.white.opacity(0.75) : Color.secondary)
-            }
+            Text(highlightedPreview(for: item))
+                .font(.system(size: 12.5))
+                .lineLimit(1)
+                .foregroundStyle(selected ? Color.white : Color.primary)
+                .multilineTextAlignment(.leading)
 
             Spacer(minLength: 4)
 
@@ -175,7 +168,7 @@ struct ClipboardPanelView: View {
             shortcutLabel(index: index, selected: selected)
         }
         .padding(.horizontal, 9)
-        .padding(.vertical, 6)
+        .padding(.vertical, 4.5)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(rowBackground(selected: selected, hovered: hoveredItemID == item.id))
@@ -270,28 +263,6 @@ struct ClipboardPanelView: View {
         }
     }
 
-    private func rowMetadataLine(for item: ClipItem) -> String {
-        var parts: [String] = []
-
-        if let sourceName = item.sourceApp?.displayName {
-            parts.append(sourceName)
-        }
-
-        parts.append(item.createdAt.formatted(date: .omitted, time: .shortened))
-        parts.append(typeLabel(for: item.type))
-
-        if let fileSize = item.fileSize, fileSize > 0 {
-            parts.append(ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file))
-        } else if item.type == .file {
-            let fileCount = item.fileURLs.count
-            if fileCount > 1 {
-                parts.append("\(fileCount) files")
-            }
-        }
-
-        return parts.joined(separator: " · ")
-    }
-
     private func rowBackground(selected: Bool, hovered: Bool) -> Color {
         if selected {
             return Color.accentColor
@@ -309,19 +280,19 @@ struct ClipboardPanelView: View {
                 .resizable()
                 .interpolation(.high)
                 .scaledToFill()
-                .frame(width: 28, height: 28)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .frame(width: 24, height: 24)
+                .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                         .stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
                 )
         } else {
             Image(systemName: symbolName(for: item.type))
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(selected ? Color.white.opacity(0.9) : Color.secondary)
-                .frame(width: 28, height: 28)
+                .frame(width: 24, height: 24)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                         .fill(selected ? Color.white.opacity(0.14) : Color.primary.opacity(0.05))
                 )
         }
@@ -511,7 +482,7 @@ struct ClipboardPanelView: View {
                     ScrollView {
                         detailTextView(content: content, linkURL: linkURL)
                     }
-                    .frame(height: 250)
+                    .frame(height: 360)
                 } else {
                     detailTextView(content: content, linkURL: linkURL)
                 }
@@ -755,7 +726,7 @@ struct ClipboardPanelView: View {
     }
 
     private var maxImagePreviewHeight: CGFloat {
-        268
+        380
     }
 
     private var searchTextBinding: Binding<String> {
