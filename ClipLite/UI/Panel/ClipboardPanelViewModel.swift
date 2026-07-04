@@ -169,6 +169,24 @@ final class ClipboardPanelViewModel: ObservableObject {
         self.selectedIndex = min(items.count - 1, selectedIndex + 1)
     }
 
+    func moveSelectionToStart() {
+        selectedIndex = items.isEmpty ? nil : 0
+    }
+
+    func moveSelectionToEnd() {
+        selectedIndex = items.isEmpty ? nil : items.count - 1
+    }
+
+    func moveSelection(by delta: Int) {
+        guard !items.isEmpty else {
+            selectedIndex = nil
+            return
+        }
+
+        let current = selectedIndex ?? 0
+        selectedIndex = min(max(0, current + delta), items.count - 1)
+    }
+
     @discardableResult
     func select(index: Int) -> Bool {
         guard items.indices.contains(index) else { return false }

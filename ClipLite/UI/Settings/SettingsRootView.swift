@@ -1,20 +1,46 @@
+import AppKit
 import SwiftUI
 
 struct SettingsRootView: View {
     @ObservedObject var settingsManager: SettingsManager
     let startupManager: StartupManager
+    let permissionService: AccessibilityPermissionService
     let onClearHistory: () -> Void
+
+    @State private var accessibilityGranted = false
 
     @State private var startupError: String?
     @State private var savedMessage: String?
     @State private var savedFeedbackTask: Task<Void, Never>?
+    @State private var manualBundleID = ""
+    @State private var isRecordingHotkey = false
+    @State private var hotkeyEventMonitor: Any?
 
     var body: some View {
         Form {
             Section("General") {
                 Toggle("Launch at login", isOn: launchAtLoginBinding)
 
-                Picker("Global Shortcut", selection: hotkeyPresetBinding) {
+                HStack {
+                    Text("Global Shortcut")
+                    Spacer()
+                    Button {
+                        toggleHotkeyRecording()
+                    } label: {
+                        Text(isRecordingHotkey
+                            ? "Type shortcut… (Esc cancels)"
+                            : settingsManager.settings.resolvedHotkey.displayName)
+                            .frame(minWidth: 150)
+                    }
+                    if settingsManager.settings.customHotkey != nil {
+                        Button("Reset") {
+                            stopHotkeyRecording()
+                            updateSettings { $0.customHotkey = nil }
+                        }
+                    }
+                }
+
+                Picker("Preset Shortcuts", selection: hotkeyPresetBinding) {
                     ForEach(HotkeyPreset.allCases) { preset in
                         Text(preset.displayName).tag(preset)
                     }
@@ -53,6 +79,70 @@ struct SettingsRootView: View {
                 Toggle("Restore previous clipboard after paste", isOn: restoreClipboardBinding)
             }
 
+            Section("Permissions") {
+                HStack {
+                    Image(systemName: accessibilityGranted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(accessibilityGranted ? Color.green : Color.orange)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Accessibility")
+                        Text(accessibilityGranted
+                            ? "Granted — pressing Return pastes directly into the frontmost app."
+                            : "Not granted — items are only copied; press Command+V yourself.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !accessibilityGranted {
+                        Button("Open System Settings") {
+                            permissionService.openAccessibilitySettings()
+                        }
+                    }
+                }
+            }
+
+            Section("Privacy") {
+                Text("Copies from excluded apps are never recorded.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+
+                ForEach(settingsManager.settings.excludedBundleIdentifiers, id: \.self) { bundleID in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(appDisplayName(for: bundleID))
+                            Text(bundleID)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            removeExcludedApp(bundleID)
+                        } label: {
+                            Image(systemName: "minus.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Menu("Add Running App…") {
+                    ForEach(candidateRunningApps(), id: \.bundleID) { candidate in
+                        Button(candidate.name) {
+                            addExcludedApp(candidate.bundleID)
+                        }
+                    }
+                }
+
+                HStack {
+                    TextField("Bundle identifier (e.g. com.apple.Terminal)", text: $manualBundleID)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Add") {
+                        addExcludedApp(manualBundleID)
+                        manualBundleID = ""
+                    }
+                    .disabled(manualBundleID.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+
             if let startupError {
                 Section {
                     Text(startupError)
@@ -71,11 +161,54 @@ struct SettingsRootView: View {
         }
         .formStyle(.grouped)
         .padding(16)
-        .frame(width: 460, height: 470)
+        .frame(width: 460, height: 560)
+        .onAppear {
+            accessibilityGranted = permissionService.isTrusted(prompt: false)
+        }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+            accessibilityGranted = permissionService.isTrusted(prompt: false)
+        }
         .onDisappear {
             savedFeedbackTask?.cancel()
             savedFeedbackTask = nil
+            stopHotkeyRecording()
         }
+    }
+
+    private func toggleHotkeyRecording() {
+        if isRecordingHotkey {
+            stopHotkeyRecording()
+        } else {
+            startHotkeyRecording()
+        }
+    }
+
+    private func startHotkeyRecording() {
+        guard hotkeyEventMonitor == nil else { return }
+        isRecordingHotkey = true
+        hotkeyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if Int(event.keyCode) == 53 { // escape
+                stopHotkeyRecording()
+                return nil
+            }
+
+            guard let spec = HotkeySpec.from(event: event) else {
+                NSSound.beep()
+                return nil
+            }
+
+            updateSettings { $0.customHotkey = spec }
+            stopHotkeyRecording()
+            return nil
+        }
+    }
+
+    private func stopHotkeyRecording() {
+        if let hotkeyEventMonitor {
+            NSEvent.removeMonitor(hotkeyEventMonitor)
+            self.hotkeyEventMonitor = nil
+        }
+        isRecordingHotkey = false
     }
 
     private var launchAtLoginBinding: Binding<Bool> {
@@ -106,7 +239,10 @@ struct SettingsRootView: View {
         Binding(
             get: { settingsManager.settings.hotkeyPreset },
             set: { value in
-                updateSettings { $0.hotkeyPreset = value }
+                updateSettings {
+                    $0.hotkeyPreset = value
+                    $0.customHotkey = nil
+                }
             }
         )
     }
@@ -154,6 +290,62 @@ struct SettingsRootView: View {
                 updateSettings { $0.ignoreWhitespaceText = value }
             }
         )
+    }
+
+    private struct RunningAppCandidate {
+        let bundleID: String
+        let name: String
+    }
+
+    private func candidateRunningApps() -> [RunningAppCandidate] {
+        let excluded = Set(settingsManager.settings.excludedBundleIdentifiers.map { $0.lowercased() })
+        return NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .compactMap { app in
+                guard let bundleID = app.bundleIdentifier,
+                      !excluded.contains(bundleID.lowercased()) else {
+                    return nil
+                }
+                return RunningAppCandidate(
+                    bundleID: bundleID,
+                    name: app.localizedName ?? bundleID
+                )
+            }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private func appDisplayName(for bundleID: String) -> String {
+        if let app = NSWorkspace.shared.runningApplications.first(where: {
+            $0.bundleIdentifier?.caseInsensitiveCompare(bundleID) == .orderedSame
+        }), let name = app.localizedName {
+            return name
+        }
+
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
+           let name = Bundle(url: url)?.localizedInfoDictionary?["CFBundleDisplayName"] as? String
+            ?? Bundle(url: url)?.infoDictionary?["CFBundleName"] as? String {
+            return name
+        }
+
+        return bundleID
+    }
+
+    private func addExcludedApp(_ bundleID: String) {
+        let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard !settingsManager.settings.excludedBundleIdentifiers.contains(where: {
+            $0.caseInsensitiveCompare(trimmed) == .orderedSame
+        }) else { return }
+
+        updateSettings { $0.excludedBundleIdentifiers.append(trimmed) }
+    }
+
+    private func removeExcludedApp(_ bundleID: String) {
+        updateSettings {
+            $0.excludedBundleIdentifiers.removeAll {
+                $0.caseInsensitiveCompare(bundleID) == .orderedSame
+            }
+        }
     }
 
     private func updateSettings(_ mutate: (inout AppSettings) -> Void) {

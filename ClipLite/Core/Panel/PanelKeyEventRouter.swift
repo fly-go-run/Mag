@@ -7,6 +7,8 @@ final class PanelKeyEventRouter {
 
     private let onMoveUp: () -> Void
     private let onMoveDown: () -> Void
+    private let onMoveToEdge: (_ isStart: Bool) -> Void
+    private let onMoveByPage: (_ isUp: Bool) -> Void
     private let onConfirm: () -> Void
     private let onConfirmPlainText: () -> Void
     private let onCopySelection: () -> Bool
@@ -25,6 +27,8 @@ final class PanelKeyEventRouter {
     init(
         onMoveUp: @escaping () -> Void,
         onMoveDown: @escaping () -> Void,
+        onMoveToEdge: @escaping (_ isStart: Bool) -> Void = { _ in },
+        onMoveByPage: @escaping (_ isUp: Bool) -> Void = { _ in },
         onConfirm: @escaping () -> Void,
         onConfirmPlainText: @escaping () -> Void,
         onCopySelection: @escaping () -> Bool,
@@ -42,6 +46,8 @@ final class PanelKeyEventRouter {
     ) {
         self.onMoveUp = onMoveUp
         self.onMoveDown = onMoveDown
+        self.onMoveToEdge = onMoveToEdge
+        self.onMoveByPage = onMoveByPage
         self.onConfirm = onConfirm
         self.onConfirmPlainText = onConfirmPlainText
         self.onCopySelection = onCopySelection
@@ -99,6 +105,18 @@ final class PanelKeyEventRouter {
             return true
         case 125: // down
             onMoveDown()
+            return true
+        case 115: // home
+            onMoveToEdge(true)
+            return true
+        case 119: // end
+            onMoveToEdge(false)
+            return true
+        case 116: // page up
+            onMoveByPage(true)
+            return true
+        case 121: // page down
+            onMoveByPage(false)
             return true
         case 36, 76: // return / keypad enter
             return handleConfirm(event: event)

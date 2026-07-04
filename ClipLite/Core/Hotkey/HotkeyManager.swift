@@ -8,7 +8,7 @@ final class HotkeyManager {
     private var eventHandlerRef: EventHandlerRef?
 
     @discardableResult
-    func register(hotkey: HotkeyPreset) -> Bool {
+    func register(hotkey: HotkeySpec) -> Bool {
         unregister()
 
         var eventType = EventTypeSpec(
@@ -34,7 +34,7 @@ final class HotkeyManager {
 
         let registerStatus = RegisterEventHotKey(
             hotkey.keyCode,
-            hotkey.modifiers,
+            hotkey.carbonModifiers,
             hotKeyID,
             GetApplicationEventTarget(),
             0,
