@@ -6,7 +6,16 @@ enum AppPathError: Error {
 }
 
 enum AppPaths {
+    /// Test hook: redirects all storage under this root so test runs never
+    /// write payload files into the real Application Support directory.
+    nonisolated(unsafe) static var rootDirectoryOverride: URL?
+
     static func clipLiteRootDirectory() throws -> URL {
+        if let rootDirectoryOverride {
+            try FileManager.default.createDirectory(at: rootDirectoryOverride, withIntermediateDirectories: true)
+            return rootDirectoryOverride
+        }
+
         let appSupport = try FileManager.default.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,

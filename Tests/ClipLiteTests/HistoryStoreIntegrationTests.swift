@@ -10,9 +10,11 @@ final class HistoryStoreIntegrationTests: XCTestCase {
         tempDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("ClipLiteHistoryStoreTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
+        AppPaths.rootDirectoryOverride = tempDirectory
     }
 
     override func tearDownWithError() throws {
+        AppPaths.rootDirectoryOverride = nil
         if let tempDirectory {
             try? FileManager.default.removeItem(at: tempDirectory)
         }

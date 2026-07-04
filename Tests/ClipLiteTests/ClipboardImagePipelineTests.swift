@@ -4,6 +4,23 @@ import XCTest
 @testable import ClipLite
 
 final class ClipboardImagePipelineTests: XCTestCase {
+    private var tempDirectory: URL!
+
+    override func setUpWithError() throws {
+        tempDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ClipLiteImageTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
+        AppPaths.rootDirectoryOverride = tempDirectory
+    }
+
+    override func tearDownWithError() throws {
+        AppPaths.rootDirectoryOverride = nil
+        if let tempDirectory {
+            try? FileManager.default.removeItem(at: tempDirectory)
+        }
+        tempDirectory = nil
+    }
+
     func test_parseImage_WhenPNGOnPasteboard_PreservesPNGDataAndFormat() throws {
         let pasteboard = makePasteboard()
         let pngData = try makeImageData(format: .png)
