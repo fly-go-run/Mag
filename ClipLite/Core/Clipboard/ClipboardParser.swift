@@ -23,16 +23,10 @@ struct ClipboardPDFPayload: Sendable {
     let sourceURL: URL?
 }
 
-struct ClipboardFilePayload: Sendable {
-    let fileURLs: [URL]
-    let archive: PasteboardArchive
-}
-
 enum ClipboardPayload: Sendable {
     case text(ClipboardTextPayload)
     case image(ClipboardImagePayload)
     case pdf(ClipboardPDFPayload)
-    case file(ClipboardFilePayload)
 }
 
 struct ClipboardParser {
@@ -47,8 +41,19 @@ struct ClipboardParser {
     // Classification decodes images and reads files; safe to run off the main thread
     // because it only touches the immutable captured archive.
     func parse(archive: PasteboardArchive) -> ClipboardPayload? {
-        if let filePayload = parseFilePayload(from: archive) {
-            return filePayload
+        // File copies: only single PDF and Markdown documents are ingested
+        // (as PDF and text respectively); other file copies are not recorded.
+        let fileURLs = archive.fileURLs
+        if !fileURLs.isEmpty {
+            if let pdfPayload = parseSinglePDFFile(from: fileURLs, archive: archive) {
+                return .pdf(pdfPayload)
+            }
+
+            if let textPayload = parseSingleMarkdownFile(from: fileURLs) {
+                return .text(textPayload)
+            }
+
+            return nil
         }
 
         if let text = archive.plainText {
@@ -66,17 +71,26 @@ struct ClipboardParser {
         return nil
     }
 
-    private func parseFilePayload(from archive: PasteboardArchive) -> ClipboardPayload? {
-        let fileURLs = archive.fileURLs
-        guard !fileURLs.isEmpty else {
+    private static let markdownFileExtensions: Set<String> = ["md", "markdown"]
+
+    private func parseSingleMarkdownFile(from fileURLs: [URL]) -> ClipboardTextPayload? {
+        guard fileURLs.count == 1,
+              let fileURL = fileURLs.first?.standardizedFileURL,
+              Self.markdownFileExtensions.contains(fileURL.pathExtension.lowercased()),
+              let text = try? String(contentsOf: fileURL, encoding: .utf8),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
 
-        if let pdfPayload = parseSinglePDFFile(from: fileURLs, archive: archive) {
-            return .pdf(pdfPayload)
+        // Pasting should insert the document text, not the file reference,
+        // so the archive is rebuilt from the content.
+        let pasteboardItem = NSPasteboardItem()
+        pasteboardItem.setString(text, forType: .string)
+        guard let archivedItem = ArchivedPasteboardItem(pasteboardItem: pasteboardItem) else {
+            return nil
         }
 
-        return .file(ClipboardFilePayload(fileURLs: fileURLs, archive: archive))
+        return ClipboardTextPayload(text: text, archive: PasteboardArchive(items: [archivedItem]))
     }
 
     private func parseSinglePDFFile(from fileURLs: [URL], archive: PasteboardArchive) -> ClipboardPDFPayload? {

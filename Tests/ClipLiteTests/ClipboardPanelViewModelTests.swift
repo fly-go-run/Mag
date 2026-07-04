@@ -58,20 +58,20 @@ final class ClipboardPanelViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.items.map(\.textPreview), ["bravo"])
     }
 
-    func test_setFilter_ForPDFAndFile_FiltersItemsAndResetsPresentation() {
+    func test_setFilter_ForPDFAndImage_FiltersItemsAndResetsPresentation() {
         let viewModel = ClipboardPanelViewModel()
         let text = makeTextItem(text: "plain")
         let pdf = makeItem(type: .pdf, preview: "PDF 120x60")
-        let file = makeItem(type: .file, preview: "notes.txt")
+        let image = makeItem(type: .image, preview: "Image 2x2")
 
-        viewModel.setItems([text, pdf, file])
+        viewModel.setItems([text, pdf, image])
 
         XCTAssertTrue(viewModel.setFilter(.pdf))
         XCTAssertEqual(viewModel.items.map(\.id), [pdf.id])
         XCTAssertEqual(viewModel.presentationResetTick, 1)
 
-        XCTAssertTrue(viewModel.setFilter(.file))
-        XCTAssertEqual(viewModel.items.map(\.id), [file.id])
+        XCTAssertTrue(viewModel.setFilter(.image))
+        XCTAssertEqual(viewModel.items.map(\.id), [image.id])
         XCTAssertEqual(viewModel.presentationResetTick, 2)
     }
 
@@ -85,7 +85,7 @@ final class ClipboardPanelViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.activeFilter, .all)
 
         viewModel.cycleFilter(forward: false)
-        XCTAssertEqual(viewModel.activeFilter, .file)
+        XCTAssertEqual(viewModel.activeFilter, .pdf)
     }
 
     func test_removeItem_RemovesFromCurrentFilterAndKeepsNearbySelection() {

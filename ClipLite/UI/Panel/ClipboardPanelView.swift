@@ -364,7 +364,6 @@ struct ClipboardPanelView: View {
             filterButton(title: "Text", filter: .text)
             filterButton(title: "Image", filter: .image)
             filterButton(title: "PDF", filter: .pdf)
-            filterButton(title: "File", filter: .file)
 
             Spacer()
         }
