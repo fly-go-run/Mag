@@ -161,13 +161,19 @@ final class ClipboardMonitor: NSObject {
             return
         }
 
-        guard let archive = capturePayload() else {
+        let sourceApp = sourceAppProvider()
+        let settings = settingsProvider?() ?? .default
+
+        if settings.isSourceExcluded(bundleIdentifier: sourceApp?.bundleIdentifier) {
+            Logger.debug("Skipping clip from excluded app: \(sourceApp?.bundleIdentifier ?? "?")")
             scheduleBurstPolling()
             return
         }
 
-        let sourceApp = sourceAppProvider()
-        let settings = settingsProvider?() ?? .default
+        guard let archive = capturePayload() else {
+            scheduleBurstPolling()
+            return
+        }
         let classifyPayload = self.classifyPayload
         let savePayload = self.savePayload
         processingQueue.async {

@@ -34,6 +34,16 @@ final class AppCoordinator {
     private lazy var keyRouter = PanelKeyEventRouter(
         onMoveUp: { [weak self] in self?.handleMoveSelectionUp() },
         onMoveDown: { [weak self] in self?.handleMoveSelectionDown() },
+        onMoveToEdge: { [weak self] isStart in
+            self?.handleSelectionChange { viewModel in
+                isStart ? viewModel.moveSelectionToStart() : viewModel.moveSelectionToEnd()
+            }
+        },
+        onMoveByPage: { [weak self] isUp in
+            self?.handleSelectionChange { viewModel in
+                viewModel.moveSelection(by: isUp ? -8 : 8)
+            }
+        },
         onConfirm: { [weak self] in self?.handleConfirmSelection() },
         onConfirmPlainText: { [weak self] in self?.handleConfirmSelectionAsPlainText() },
         onCopySelection: { [weak self] in self?.handleCopySelection() ?? false },
@@ -58,9 +68,16 @@ final class AppCoordinator {
     private var settingsObserver: NSObjectProtocol?
     private var hotkeyManager: HotkeyManager?
     private var statusBarController: StatusBarController?
-    private var activeHotkeyPreset: HotkeyPreset?
+    private var activeHotkeySpec: HotkeySpec?
+    private struct PendingDeletion {
+        let item: ClipItem
+        let task: Task<Void, Never>
+    }
+
     private var pendingPasteTask: Task<Void, Never>?
     private var activeCleanupPolicy: StorageCleanupPolicy?
+    private var isRecordingPaused = false
+    private var pendingDeletions: [UUID: PendingDeletion] = [:]
 
     func start() {
         Logger.info("ClipLite launching")
@@ -68,6 +85,7 @@ final class AppCoordinator {
         settingsWindowController = SettingsWindowController(
             settingsManager: settingsManager,
             startupManager: startupManager,
+            permissionService: permissionService,
             onClearHistory: { [weak self] in
                 Task { @MainActor [weak self] in
                     self?.confirmAndClearHistory()
@@ -98,12 +116,48 @@ final class AppCoordinator {
             }
         }
         self.hotkeyManager = hotkeyManager
-        applyHotkey(settingsManager.settings.hotkeyPreset)
+        applyHotkey(settingsManager.settings.resolvedHotkey)
+
+        showWelcomeIfNeeded()
 
         Logger.info("ClipLite started")
     }
 
+    private func showWelcomeIfNeeded() {
+        let key = "ClipLite.HasShownWelcome"
+        guard !UserDefaults.standard.bool(forKey: key) else {
+            return
+        }
+        UserDefaults.standard.set(true, forKey: key)
+
+        guard !permissionService.isTrusted(prompt: false) else {
+            return
+        }
+
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard let self else { return }
+
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = "Welcome to ClipLite"
+            alert.informativeText = """
+            Press \(self.activeHotkeyDisplayName) to open your clipboard history, then Return to paste.
+
+            Pasting directly into other apps needs the macOS Accessibility permission. Without it, selecting an item only copies it and you press Command+V yourself. You can grant it anytime from Settings.
+            """
+            alert.addButton(withTitle: "Open Accessibility Settings")
+            alert.addButton(withTitle: "Later")
+
+            if alert.runModal() == .alertFirstButtonReturn {
+                _ = self.permissionService.isTrusted(prompt: true)
+                self.permissionService.openAccessibilitySettings()
+            }
+        }
+    }
+
     func stop() {
+        flushPendingDeletions()
         clipboardMonitor?.stop()
 
         if let clipInsertedObserver {
@@ -203,9 +257,8 @@ final class AppCoordinator {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let currentSettings = self.settingsManager.settings
-                let selectedPreset = currentSettings.hotkeyPreset
-                if selectedPreset != self.activeHotkeyPreset {
-                    self.applyHotkey(selectedPreset)
+                if currentSettings.resolvedHotkey != self.activeHotkeySpec {
+                    self.applyHotkey(currentSettings.resolvedHotkey)
                 }
                 self.applyTheme(currentSettings.themeMode)
                 self.refreshItemsFromStore()
@@ -235,32 +288,40 @@ final class AppCoordinator {
         }
     }
 
-    private func applyHotkey(_ preset: HotkeyPreset) {
+    private func applyHotkey(_ spec: HotkeySpec) {
         guard let hotkeyManager else {
             return
         }
 
-        if hotkeyManager.register(hotkey: preset) {
-            activeHotkeyPreset = preset
+        if hotkeyManager.register(hotkey: spec) {
+            activeHotkeySpec = spec
+            updateHotkeyPresentation()
             return
         }
 
-        let fallbackPreset = activeHotkeyPreset ?? .commandShiftV
-        Logger.warning("Hotkey registration failed for \(preset.displayName). Reverting to \(fallbackPreset.displayName)")
+        let fallback = activeHotkeySpec ?? HotkeyPreset.commandShiftV.spec
+        Logger.warning("Hotkey registration failed for \(spec.displayName). Reverting to \(fallback.displayName)")
         NSSound.beep()
 
-        if preset != fallbackPreset {
-            if hotkeyManager.register(hotkey: fallbackPreset) {
-                activeHotkeyPreset = fallbackPreset
+        if spec != fallback {
+            if hotkeyManager.register(hotkey: fallback) {
+                activeHotkeySpec = fallback
             } else {
-                Logger.error("Fallback hotkey registration also failed: \(fallbackPreset.displayName)")
+                Logger.error("Fallback hotkey registration also failed: \(fallback.displayName)")
             }
         } else {
             Logger.error("No fallback hotkey available after registration failure")
         }
 
-        if let activeHotkeyPreset, settingsManager.settings.hotkeyPreset != activeHotkeyPreset {
-            settingsManager.update { $0.hotkeyPreset = activeHotkeyPreset }
+        if let activeHotkeySpec, settingsManager.settings.resolvedHotkey != activeHotkeySpec {
+            settingsManager.update { settings in
+                if let matchingPreset = HotkeyPreset.allCases.first(where: { $0.spec == activeHotkeySpec }) {
+                    settings.hotkeyPreset = matchingPreset
+                    settings.customHotkey = nil
+                } else {
+                    settings.customHotkey = activeHotkeySpec
+                }
+            }
         }
 
         updateHotkeyPresentation()
@@ -301,17 +362,19 @@ final class AppCoordinator {
         updateStatusBarMetadata()
     }
 
+    private var activeHotkeyDisplayName: String {
+        (activeHotkeySpec ?? settingsManager.settings.resolvedHotkey).displayName
+    }
+
     private func updateHotkeyPresentation() {
-        let preset = activeHotkeyPreset ?? settingsManager.settings.hotkeyPreset
-        viewModel.updateHotkeyDisplayName(preset.displayName)
+        viewModel.updateHotkeyDisplayName(activeHotkeyDisplayName)
         updateStatusBarMetadata()
     }
 
     private func updateStatusBarMetadata() {
-        let preset = activeHotkeyPreset ?? settingsManager.settings.hotkeyPreset
         statusBarController?.updateStatus(
             itemCount: viewModel.totalItemCount,
-            hotkeyPreset: preset
+            hotkeyDisplayName: activeHotkeyDisplayName
         )
     }
 
@@ -460,16 +523,16 @@ final class AppCoordinator {
     }
 
     private func handleMoveSelectionUp() {
-        let previousSelectedID = viewModel.selectedItem?.id
-        viewModel.moveSelectionUp()
-        if viewModel.selectedItem?.id != previousSelectedID {
-            viewModel.notifyKeyboardNavigation()
-        }
+        handleSelectionChange { $0.moveSelectionUp() }
     }
 
     private func handleMoveSelectionDown() {
+        handleSelectionChange { $0.moveSelectionDown() }
+    }
+
+    private func handleSelectionChange(_ move: (ClipboardPanelViewModel) -> Void) {
         let previousSelectedID = viewModel.selectedItem?.id
-        viewModel.moveSelectionDown()
+        move(viewModel)
         if viewModel.selectedItem?.id != previousSelectedID {
             viewModel.notifyKeyboardNavigation()
         }
@@ -547,17 +610,64 @@ final class AppCoordinator {
         return true
     }
 
+    private static let deletionGraceNanoseconds: UInt64 = 6_000_000_000
+
+    // Deletion is deferred so Undo can restore the item without touching disk.
     private func handleDeleteItem(_ item: ClipItem) {
-        if let historyStore {
-            guard historyStore.deleteClip(id: item.id) else {
-                NSSound.beep()
-                return
-            }
+        guard pendingDeletions[item.id] == nil else {
+            return
         }
 
         viewModel.removeItem(id: item.id)
         updateStatusBarMetadata()
-        pasteFeedbackController.show(message: "Deleted clipboard item.")
+
+        let itemID = item.id
+        let task = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: Self.deletionGraceNanoseconds)
+            } catch {
+                return
+            }
+            self?.finalizeDeletion(id: itemID)
+        }
+        pendingDeletions[itemID] = PendingDeletion(item: item, task: task)
+
+        pasteFeedbackController.show(
+            message: "Deleted clipboard item.",
+            actionTitle: "Undo",
+            action: { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.undoDeletion(id: itemID)
+                }
+            }
+        )
+    }
+
+    private func finalizeDeletion(id: UUID) {
+        guard let pending = pendingDeletions.removeValue(forKey: id) else {
+            return
+        }
+
+        if let historyStore, !historyStore.deleteClip(id: pending.item.id) {
+            Logger.warning("Deferred delete failed for clip \(pending.item.id)")
+        }
+    }
+
+    private func undoDeletion(id: UUID) {
+        guard let pending = pendingDeletions.removeValue(forKey: id) else {
+            return
+        }
+
+        pending.task.cancel()
+        // The row never left the database; a refresh restores the exact ordering.
+        refreshItemsFromStore()
+    }
+
+    private func flushPendingDeletions() {
+        for id in Array(pendingDeletions.keys) {
+            pendingDeletions[id]?.task.cancel()
+            finalizeDeletion(id: id)
+        }
     }
 
     private func showPanel() {
@@ -640,6 +750,19 @@ extension AppCoordinator: StatusBarControllerDelegate {
 
     func statusBarDidRequestClearHistory() {
         confirmAndClearHistory()
+    }
+
+    func statusBarDidTogglePauseRecording() {
+        isRecordingPaused.toggle()
+        if isRecordingPaused {
+            clipboardMonitor?.stop()
+        } else {
+            clipboardMonitor?.start()
+        }
+        statusBarController?.setPaused(isRecordingPaused)
+        pasteFeedbackController.show(
+            message: isRecordingPaused ? "Clipboard recording paused." : "Clipboard recording resumed."
+        )
     }
 
     func statusBarDidRequestQuit() {

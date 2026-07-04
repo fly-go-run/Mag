@@ -7,17 +7,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     init(
         settingsManager: SettingsManager,
         startupManager: StartupManager,
+        permissionService: AccessibilityPermissionService,
         onClearHistory: @escaping () -> Void
     ) {
         let rootView = SettingsRootView(
             settingsManager: settingsManager,
             startupManager: startupManager,
+            permissionService: permissionService,
             onClearHistory: onClearHistory
         )
         let hostingController = NSHostingController(rootView: rootView)
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 470),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 560),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
