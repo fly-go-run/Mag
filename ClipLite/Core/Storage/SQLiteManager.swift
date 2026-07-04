@@ -20,15 +20,18 @@ enum SQLiteError: Error {
 final class SQLiteManager {
     private var db: OpaquePointer?
 
-    init(path: String) throws {
-        if sqlite3_open(path, &db) != SQLITE_OK {
+    init(path: String, readOnly: Bool = false) throws {
+        let flags = readOnly
+            ? SQLITE_OPEN_READONLY
+            : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+        if sqlite3_open_v2(path, &db, flags, nil) != SQLITE_OK {
             let message = String(cString: sqlite3_errmsg(db))
             sqlite3_close(db)
             db = nil
             throw SQLiteError.openDatabase(message)
         }
 
-        try configureDatabase()
+        try configureDatabase(readOnly: readOnly)
     }
 
     deinit {
@@ -66,8 +69,30 @@ final class SQLiteManager {
         try migrateMissingColumnsIfNeeded()
     }
 
-    func fetchLatestHash() throws -> String? {
-        let sql = "SELECT hash_value FROM clip_history ORDER BY created_at DESC LIMIT 1;"
+    func fetchClip(hashValue: String) throws -> ClipItem? {
+        let sql = """
+        SELECT
+            id,
+            type,
+            content,
+            text_preview,
+            image_path,
+            binary_path,
+            thumbnail_path,
+            pasteboard_path,
+            file_size,
+            image_width,
+            image_height,
+            source_bundle_id,
+            source_app_name,
+            created_at,
+            hash_value
+        FROM clip_history
+        WHERE hash_value = ?
+        ORDER BY created_at DESC
+        LIMIT 1;
+        """
+
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
 
@@ -75,12 +100,39 @@ final class SQLiteManager {
             throw SQLiteError.prepareStatement(lastErrorMessage())
         }
 
-        if sqlite3_step(statement) == SQLITE_ROW,
-           let cString = sqlite3_column_text(statement, 0) {
-            return String(cString: cString)
+        bindText(statement, index: 1, value: hashValue)
+
+        guard sqlite3_step(statement) == SQLITE_ROW else {
+            return nil
         }
 
-        return nil
+        return clipItem(from: statement)
+    }
+
+    func touchClip(id: String, createdAt: Date, sourceApp: ClipSourceApp?) throws {
+        let sql = """
+        UPDATE clip_history
+        SET created_at = ?,
+            source_bundle_id = COALESCE(?, source_bundle_id),
+            source_app_name = COALESCE(?, source_app_name)
+        WHERE id = ?;
+        """
+
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw SQLiteError.prepareStatement(lastErrorMessage())
+        }
+
+        sqlite3_bind_double(statement, 1, createdAt.timeIntervalSince1970)
+        bindText(statement, index: 2, value: sourceApp?.bundleIdentifier)
+        bindText(statement, index: 3, value: sourceApp?.localizedName)
+        bindText(statement, index: 4, value: id)
+
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw SQLiteError.execute(lastErrorMessage())
+        }
     }
 
     func insertClip(_ item: ClipItem) throws {
@@ -182,40 +234,45 @@ final class SQLiteManager {
 
         var items: [ClipItem] = []
         while sqlite3_step(statement) == SQLITE_ROW {
-            guard
-                let idString = stringValue(statement, index: 0),
-                let type = ClipType(rawValue: Int(sqlite3_column_int(statement, 1))),
-                let createdAt = dateValue(statement, index: 13),
-                let hashValue = stringValue(statement, index: 14)
-            else {
-                continue
+            if let item = clipItem(from: statement) {
+                items.append(item)
             }
-
-            let sourceApp = makeSourceApp(
-                bundleIdentifier: stringValue(statement, index: 11),
-                localizedName: stringValue(statement, index: 12)
-            )
-
-            let item = ClipItem(
-                id: UUID(uuidString: idString) ?? UUID(),
-                type: type,
-                createdAt: createdAt,
-                hashValue: hashValue,
-                sourceApp: sourceApp,
-                textContent: stringValue(statement, index: 2),
-                textPreview: stringValue(statement, index: 3) ?? "",
-                imagePath: stringValue(statement, index: 4),
-                binaryPath: stringValue(statement, index: 5),
-                thumbnailPath: stringValue(statement, index: 6),
-                pasteboardPath: stringValue(statement, index: 7),
-                fileSize: int64Value(statement, index: 8),
-                imageWidth: intValue(statement, index: 9),
-                imageHeight: intValue(statement, index: 10)
-            )
-            items.append(item)
         }
 
         return items
+    }
+
+    private func clipItem(from statement: OpaquePointer?) -> ClipItem? {
+        guard
+            let idString = stringValue(statement, index: 0),
+            let type = ClipType(rawValue: Int(sqlite3_column_int(statement, 1))),
+            let createdAt = dateValue(statement, index: 13),
+            let hashValue = stringValue(statement, index: 14)
+        else {
+            return nil
+        }
+
+        let sourceApp = makeSourceApp(
+            bundleIdentifier: stringValue(statement, index: 11),
+            localizedName: stringValue(statement, index: 12)
+        )
+
+        return ClipItem(
+            id: UUID(uuidString: idString) ?? UUID(),
+            type: type,
+            createdAt: createdAt,
+            hashValue: hashValue,
+            sourceApp: sourceApp,
+            textContent: stringValue(statement, index: 2),
+            textPreview: stringValue(statement, index: 3) ?? "",
+            imagePath: stringValue(statement, index: 4),
+            binaryPath: stringValue(statement, index: 5),
+            thumbnailPath: stringValue(statement, index: 6),
+            pasteboardPath: stringValue(statement, index: 7),
+            fileSize: int64Value(statement, index: 8),
+            imageWidth: intValue(statement, index: 9),
+            imageHeight: intValue(statement, index: 10)
+        )
     }
 
     func cleanup(maxItemCount: Int, cutoffDate: Date) throws -> [CleanupRecord] {
@@ -400,7 +457,13 @@ final class SQLiteManager {
         )
     }
 
-    private func configureDatabase() throws {
+    private func configureDatabase(readOnly: Bool) throws {
+        try execute("PRAGMA busy_timeout=2000;")
+
+        guard !readOnly else {
+            return
+        }
+
         try execute("PRAGMA journal_mode=WAL;")
         try execute("PRAGMA synchronous=NORMAL;")
     }

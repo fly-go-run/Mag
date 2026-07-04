@@ -41,6 +41,12 @@ struct ClipboardParser {
             return nil
         }
 
+        return parse(archive: archive)
+    }
+
+    // Classification decodes images and reads files; safe to run off the main thread
+    // because it only touches the immutable captured archive.
+    func parse(archive: PasteboardArchive) -> ClipboardPayload? {
         if let filePayload = parseFilePayload(from: archive) {
             return filePayload
         }

@@ -36,11 +36,18 @@ struct PasteboardArchive: Codable, Sendable {
     }
 
     func encodedData() throws -> Data {
-        try JSONEncoder().encode(self)
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        return try encoder.encode(self)
     }
 
     static func decode(from data: Data) throws -> PasteboardArchive {
-        try JSONDecoder().decode(PasteboardArchive.self, from: data)
+        do {
+            return try PropertyListDecoder().decode(PasteboardArchive.self, from: data)
+        } catch {
+            // Archives written by earlier versions were JSON-encoded.
+            return try JSONDecoder().decode(PasteboardArchive.self, from: data)
+        }
     }
 
     func makePasteboardItems() -> [NSPasteboardItem] {

@@ -48,8 +48,9 @@ struct SettingsRootView: View {
             }
 
             Section("Advanced") {
-                Toggle("Ignore consecutive duplicates", isOn: ignoreDuplicatesBinding)
+                Toggle("Merge duplicates (move existing item to top)", isOn: ignoreDuplicatesBinding)
                 Toggle("Ignore whitespace text", isOn: ignoreWhitespaceBinding)
+                Toggle("Restore previous clipboard after paste", isOn: restoreClipboardBinding)
             }
 
             if let startupError {
@@ -133,6 +134,15 @@ struct SettingsRootView: View {
             get: { settingsManager.settings.ignoreConsecutiveDuplicates },
             set: { value in
                 updateSettings { $0.ignoreConsecutiveDuplicates = value }
+            }
+        )
+    }
+
+    private var restoreClipboardBinding: Binding<Bool> {
+        Binding(
+            get: { settingsManager.settings.restoreClipboardAfterPaste },
+            set: { value in
+                updateSettings { $0.restoreClipboardAfterPaste = value }
             }
         )
     }

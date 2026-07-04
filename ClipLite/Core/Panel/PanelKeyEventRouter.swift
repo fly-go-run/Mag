@@ -139,15 +139,11 @@ final class PanelKeyEventRouter {
         }
 
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        if modifiers.isEmpty {
-            return isSearchFieldFocused() ? false : onSelectByNumber(number)
+        guard modifiers == [.command] else {
+            return false
         }
 
-        if modifiers == [.command], isSearchFieldFocused() {
-            return onSelectByNumber(number)
-        }
-
-        return false
+        return onSelectByNumber(number)
     }
 
     private func handleFilterCycling(event: NSEvent) -> Bool {

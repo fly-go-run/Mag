@@ -77,6 +77,23 @@ final class PasteExecutor {
         return .autoPasted
     }
 
+    func snapshotPasteboard() -> PasteboardArchive? {
+        guard let readingPasteboard = pasteboard as? (any ClipboardReadingPasteboard) else {
+            return nil
+        }
+
+        return PasteboardArchive.capture(from: readingPasteboard)
+    }
+
+    func restorePasteboard(from archive: PasteboardArchive) -> Bool {
+        guard writeArchive(archive) else {
+            return false
+        }
+
+        onDidWritePasteboard?(pasteboard.changeCount)
+        return true
+    }
+
     func writePlainTextToPasteboard(item: ClipItem) -> Bool {
         guard let text = plainTextRepresentation(for: item) else {
             return false

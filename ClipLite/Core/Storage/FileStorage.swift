@@ -23,7 +23,7 @@ final class FileStorage {
 
     func savePasteboardArchive(data: Data, id: UUID) throws -> String {
         let fileURL = try AppPaths.pasteboardArchivesDirectory()
-            .appendingPathComponent("\(id.uuidString).json")
+            .appendingPathComponent("\(id.uuidString).plist")
         try data.write(to: fileURL, options: .atomic)
         return try AppPaths.makeRelativePath(from: fileURL)
     }

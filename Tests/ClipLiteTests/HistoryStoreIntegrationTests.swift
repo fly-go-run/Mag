@@ -41,7 +41,39 @@ final class HistoryStoreIntegrationTests: XCTestCase {
         XCTAssertEqual(items[1].textContent, "first")
     }
 
-    func test_saveTextClip_WhenConsecutiveDuplicateEnabled_IgnoresSecondEntry() throws {
+    func test_saveTextClip_WhenDuplicateDetectionEnabled_BumpsExistingEntryToTop() throws {
+        let store = try makeStore()
+        let settings = settings(ignoreConsecutiveDuplicates: true, ignoreWhitespaceText: true)
+
+        guard case .inserted(let first) = store.saveTextClip("duplicate", settings: settings) else {
+            XCTFail("Expected first insert to succeed")
+            return
+        }
+
+        Thread.sleep(forTimeInterval: 0.02)
+
+        guard case .inserted = store.saveTextClip("other", settings: settings) else {
+            XCTFail("Expected second insert to succeed")
+            return
+        }
+
+        Thread.sleep(forTimeInterval: 0.02)
+
+        guard case .updated(let bumped) = store.saveTextClip("duplicate", settings: settings) else {
+            XCTFail("Expected duplicate to bump the existing entry")
+            return
+        }
+
+        XCTAssertEqual(bumped.id, first.id)
+
+        let items = store.fetchRecent(limit: 10)
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(items[0].textContent, "duplicate")
+        XCTAssertEqual(items[0].id, first.id)
+        XCTAssertEqual(items[1].textContent, "other")
+    }
+
+    func test_saveTextClip_WhenDuplicateWithNewSourceApp_UpdatesSourceMetadata() throws {
         let store = try makeStore()
         let settings = settings(ignoreConsecutiveDuplicates: true, ignoreWhitespaceText: true)
 
@@ -50,14 +82,15 @@ final class HistoryStoreIntegrationTests: XCTestCase {
             return
         }
 
-        guard case .ignored = store.saveTextClip("duplicate", settings: settings) else {
-            XCTFail("Expected second insert to be ignored as consecutive duplicate")
+        let newSource = ClipSourceApp(bundleIdentifier: "com.apple.Notes", localizedName: "Notes")
+        guard case .updated = store.saveTextClip("duplicate", settings: settings, sourceApp: newSource) else {
+            XCTFail("Expected duplicate to bump the existing entry")
             return
         }
 
         let items = store.fetchRecent(limit: 10)
         XCTAssertEqual(items.count, 1)
-        XCTAssertEqual(items[0].textContent, "duplicate")
+        XCTAssertEqual(items[0].sourceApp, newSource)
     }
 
     func test_saveTextClip_WithSourceApp_PersistsSourceMetadata() throws {
@@ -148,16 +181,11 @@ final class HistoryStoreIntegrationTests: XCTestCase {
         let store = try makeStore()
         let settings = settings(ignoreConsecutiveDuplicates: false, ignoreWhitespaceText: true)
         let pdfData = makePDFData()
-        let pasteboardItem = NSPasteboardItem()
-
-        XCTAssertTrue(pasteboardItem.setData(pdfData, forType: .pdf))
-        let archive = PasteboardArchive(items: [try XCTUnwrap(ArchivedPasteboardItem(pasteboardItem: pasteboardItem))])
 
         guard case .inserted(let inserted) = store.savePDFClip(
             data: pdfData,
             width: 160,
             height: 90,
-            archive: archive,
             settings: settings,
             sourceURL: URL(fileURLWithPath: "/tmp/report.pdf")
         ) else {
@@ -168,23 +196,17 @@ final class HistoryStoreIntegrationTests: XCTestCase {
         XCTAssertEqual(inserted.type, .pdf)
         XCTAssertEqual(inserted.textPreview, "report.pdf")
         XCTAssertNotNil(inserted.binaryPath)
-        XCTAssertNotNil(inserted.pasteboardPath)
+        XCTAssertNil(inserted.pasteboardPath)
 
         let items = store.fetchRecent(limit: 10)
         XCTAssertEqual(items.count, 1)
         XCTAssertEqual(items[0].type, .pdf)
         XCTAssertEqual(items[0].textPreview, "report.pdf")
         XCTAssertNotNil(items[0].binaryPath)
-        XCTAssertNotNil(items[0].pasteboardPath)
         XCTAssertNotNil(items[0].thumbnailPath)
 
         if let binaryPath = items[0].binaryPath {
             let url = try AppPaths.resolveRelativePath(binaryPath)
-            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
-        }
-
-        if let pasteboardPath = items[0].pasteboardPath {
-            let url = try AppPaths.resolveRelativePath(pasteboardPath)
             XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
         }
     }

@@ -64,6 +64,25 @@ struct ClipItem: Identifiable, Equatable {
 }
 
 extension ClipItem {
+    func bumped(at date: Date, sourceApp: ClipSourceApp?) -> ClipItem {
+        ClipItem(
+            id: id,
+            type: type,
+            createdAt: date,
+            hashValue: hashValue,
+            sourceApp: sourceApp,
+            textContent: textContent,
+            textPreview: textPreview,
+            imagePath: imagePath,
+            binaryPath: binaryPath,
+            thumbnailPath: thumbnailPath,
+            pasteboardPath: pasteboardPath,
+            fileSize: fileSize,
+            imageWidth: imageWidth,
+            imageHeight: imageHeight
+        )
+    }
+
     var previewSourcePath: String? {
         switch type {
         case .image:

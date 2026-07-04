@@ -14,6 +14,7 @@ private struct StorageCleanupPolicy: Equatable {
 @MainActor
 final class AppCoordinator {
     private static let autoPasteDelayNanoseconds: UInt64 = 50_000_000
+    private static let clipboardRestoreDelayNanoseconds: UInt64 = 300_000_000
 
     private let viewModel = ClipboardPanelViewModel()
     private let permissionService = AccessibilityPermissionService()
@@ -141,10 +142,19 @@ final class AppCoordinator {
                 forName: .clipLiteDidInsertClip,
                 object: nil,
                 queue: .main
-            ) { [weak self] _ in
+            ) { [weak self] notification in
+                let insertedItem = notification.object as? ClipItem
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    self.refreshItemsFromStore()
+                    if let insertedItem {
+                        let limit = HistoryFetchPolicy.fetchLimit(
+                            maxItemCount: self.settingsManager.settings.maxItemCount
+                        )
+                        self.viewModel.upsertItem(insertedItem, limit: limit)
+                        self.updateStatusBarMetadata()
+                    } else {
+                        self.refreshItemsFromStore()
+                    }
                     self.statusBarController?.flashActivity()
                     self.cleanupService?.scheduleThrottled(
                         settings: self.settingsManager.settings,
@@ -239,9 +249,13 @@ final class AppCoordinator {
         }
 
         let limit = HistoryFetchPolicy.fetchLimit(maxItemCount: settingsManager.settings.maxItemCount)
-        let items = historyStore.fetchRecent(limit: limit)
-        viewModel.setItems(items)
-        updateStatusBarMetadata()
+        historyStore.fetchRecentAsync(limit: limit) { items in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.viewModel.setItems(items)
+                self.updateStatusBarMetadata()
+            }
+        }
     }
 
     private func loadMockDataFallback() {
@@ -331,10 +345,34 @@ final class AppCoordinator {
             }
 
             defer { self.pendingPasteTask = nil }
+            let snapshot = self.settingsManager.settings.restoreClipboardAfterPaste
+                ? self.pasteExecutor.snapshotPasteboard()
+                : nil
             let result = asPlainText
                 ? self.pasteExecutor.pastePlainText(item: item, promptForPermissionIfNeeded: true)
                 : self.pasteExecutor.paste(item: item, promptForPermissionIfNeeded: true)
             self.handlePasteResult(result)
+
+            if case .autoPasted = result, let snapshot {
+                self.scheduleClipboardRestore(snapshot)
+            }
+        }
+    }
+
+    private func scheduleClipboardRestore(_ snapshot: PasteboardArchive) {
+        Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: Self.clipboardRestoreDelayNanoseconds)
+            } catch {
+                return
+            }
+
+            guard let self else { return }
+            if self.pasteExecutor.restorePasteboard(from: snapshot) {
+                Logger.debug("Restored previous clipboard contents after paste")
+            } else {
+                Logger.warning("Failed to restore previous clipboard contents")
+            }
         }
     }
 
