@@ -71,8 +71,18 @@ struct ClipboardPanelView: View {
                 cancelPendingPreviewTask()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification)) { _ in
-            clearPreviewState()
+        .onReceive(NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification)) { notification in
+            // Only scrolling the history list invalidates hover state; scrolling
+            // inside the detail bubble (right side) must not dismiss it.
+            guard let scrollView = notification.object as? NSScrollView,
+                  scrollView.window is ClipboardPanel else {
+                return
+            }
+
+            let originXInWindow = scrollView.convert(scrollView.bounds.origin, to: nil).x
+            if originXInWindow < Self.listWidth {
+                clearPreviewState()
+            }
         }
         .onAppear {
             installScrollEventMonitorIfNeeded()
