@@ -19,8 +19,10 @@ struct ClipboardPanelView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredItemID: UUID?
     @State private var pendingPreviewTask: Task<Void, Never>?
+    @State private var pendingPreviewDismissTask: Task<Void, Never>?
     @State private var pendingHoverSuppressionTask: Task<Void, Never>?
     @State private var isHoverSelectionSuppressed = false
+    @State private var isHoveringDetail = false
     @State private var scrollEventMonitor: Any?
 
     var body: some View {
@@ -32,6 +34,14 @@ struct ClipboardPanelView: View {
                     .frame(width: Self.detailWidth, alignment: .leading)
                     .padding(.top, 22)
                     .transition(.opacity.combined(with: .move(edge: .trailing)))
+                    .onHover { hovering in
+                        isHoveringDetail = hovering
+                        if hovering {
+                            cancelPendingPreviewDismiss()
+                        } else if hoveredItemID == nil {
+                            schedulePreviewDismiss(for: item.id)
+                        }
+                    }
             } else {
                 Spacer()
                     .frame(width: Self.detailWidth)
@@ -108,6 +118,8 @@ struct ClipboardPanelView: View {
                     .overlay(adaptive(Color.white.opacity(0.08), Color.black.opacity(0.08)))
 
                 footer
+
+                hintBar
             }
             .onChange(of: viewModel.keyboardNavigationTick) { _ in
                 handleKeyboardNavigationSelectionChange(scrollProxy: scrollProxy)
@@ -342,6 +354,26 @@ struct ClipboardPanelView: View {
         .background(adaptive(Color.black.opacity(0.3), Color.black.opacity(0.04)))
     }
 
+    private var hintBar: some View {
+        Text(hintText)
+            .font(.system(size: 9.5, weight: .medium))
+            .foregroundStyle(adaptive(Color.white.opacity(0.38), Color.black.opacity(0.4)))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.vertical, 3)
+            .background(adaptive(Color.black.opacity(0.3), Color.black.opacity(0.04)))
+    }
+
+    private var hintText: String {
+        if viewModel.isSearchFieldFocused {
+            return "↩ Paste    ⇧↩ Plain Text    ⌘1–9 Quick Paste    ⎋ Exit Search"
+        }
+        if viewModel.previewedItemID != nil {
+            return "Space Close Preview    ↩ Paste    ⌫ Delete    ⎋ Close"
+        }
+        return "↩ Paste    ⇧↩ Plain    ⌘↩ Copy    Space Preview    ⌘P Pin    ⌫ Delete    ⇥ Filter"
+    }
+
     @ViewBuilder
     private func filterButton(title: String, filter: ClipboardPanelViewModel.ItemFilter) -> some View {
         let isActive = viewModel.activeFilter == filter
@@ -457,16 +489,49 @@ struct ClipboardPanelView: View {
     }
 
     private func textDetailBubble(for item: ClipItem) -> some View {
-        bubbleContainer {
+        let content = detailTitle(for: item)
+        let swatchColor = parsedSwatchColor(from: content)
+        let linkURL = parsedLink(from: content)
+
+        return bubbleContainer {
             VStack(alignment: .leading, spacing: 7) {
+                if let swatchColor {
+                    HStack(spacing: 8) {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(swatchColor)
+                            .frame(width: 44, height: 26)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(adaptive(Color.white.opacity(0.25), Color.black.opacity(0.18)), lineWidth: 1)
+                            )
+                        Text("Color")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(adaptive(Color.white.opacity(0.6), Color.black.opacity(0.5)))
+                    }
+                }
+
                 ScrollView {
-                    Text(detailTitle(for: item))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(adaptive(Color.white, Color.black.opacity(0.88)))
-                        .multilineTextAlignment(.leading)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Group {
+                        if let linkURL {
+                            Link(destination: linkURL) {
+                                Text(content)
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .underline()
+                                    .foregroundStyle(Color.blue)
+                                    .multilineTextAlignment(.leading)
+                            }
+                        } else {
+                            Text(content)
+                                .font(looksLikeCode(content)
+                                    ? .system(size: 12.5, weight: .regular, design: .monospaced)
+                                    : .system(size: 14, weight: .semibold))
+                                .foregroundStyle(adaptive(Color.white, Color.black.opacity(0.88)))
+                                .multilineTextAlignment(.leading)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 242, alignment: .top)
 
@@ -475,6 +540,57 @@ struct ClipboardPanelView: View {
                     .foregroundStyle(adaptive(Color.white.opacity(0.72), Color.black.opacity(0.58)))
             }
         }
+    }
+
+    private func parsedLink(from content: String) -> URL? {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.contains(where: \.isWhitespace),
+              trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://"),
+              let url = URL(string: trimmed) else {
+            return nil
+        }
+        return url
+    }
+
+    private func parsedSwatchColor(from content: String) -> Color? {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("#") else {
+            return nil
+        }
+
+        let hex = String(trimmed.dropFirst())
+        guard hex.count == 6 || hex.count == 3 || hex.count == 8,
+              hex.allSatisfy(\.isHexDigit) else {
+            return nil
+        }
+
+        var normalized = hex
+        if normalized.count == 3 {
+            normalized = normalized.map { "\($0)\($0)" }.joined()
+        }
+        if normalized.count == 8 {
+            normalized = String(normalized.prefix(6))
+        }
+
+        var value: UInt64 = 0
+        guard Scanner(string: normalized).scanHexInt64(&value) else {
+            return nil
+        }
+
+        return Color(
+            red: Double((value >> 16) & 0xFF) / 255,
+            green: Double((value >> 8) & 0xFF) / 255,
+            blue: Double(value & 0xFF) / 255
+        )
+    }
+
+    private func looksLikeCode(_ content: String) -> Bool {
+        guard content.contains("\n") else {
+            return false
+        }
+
+        let markers = ["{", "};", "()", "=>", "</", "#!/", "func ", "def ", "import ", "class ", "let ", "var ", "const ", "$ ", "if ", "return "]
+        return markers.contains { content.contains($0) }
     }
 
     private func imagePreviewBubble(for item: ClipItem) -> some View {
@@ -544,7 +660,6 @@ struct ClipboardPanelView: View {
                 )
         }
         .shadow(color: adaptive(.black.opacity(0.18), .black.opacity(0.1)), radius: 6, x: 0, y: 2)
-        .allowsHitTesting(false)
     }
 
     private func detailTitle(for item: ClipItem) -> String {
@@ -641,6 +756,7 @@ struct ClipboardPanelView: View {
 
     private func handleHover(isHovering: Bool, itemID: UUID, index: Int) {
         if isHovering {
+            cancelPendingPreviewDismiss()
             guard !isHoverSelectionSuppressed else {
                 return
             }
@@ -656,9 +772,36 @@ struct ClipboardPanelView: View {
 
         cancelPendingPreviewTask()
 
+        // Dismiss with a grace period so the pointer can travel into the
+        // detail bubble, which is interactive (scroll/select/click links).
         if viewModel.previewedItemID == itemID {
-            viewModel.clearPreview()
+            schedulePreviewDismiss(for: itemID)
         }
+    }
+
+    private func schedulePreviewDismiss(for itemID: UUID) {
+        cancelPendingPreviewDismiss()
+        pendingPreviewDismissTask = Task { @MainActor in
+            do {
+                try await Task.sleep(nanoseconds: 280_000_000)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else {
+                return
+            }
+            if isHoveringDetail || hoveredItemID != nil {
+                return
+            }
+            if viewModel.previewedItemID == itemID {
+                viewModel.clearPreview()
+            }
+        }
+    }
+
+    private func cancelPendingPreviewDismiss() {
+        pendingPreviewDismissTask?.cancel()
+        pendingPreviewDismissTask = nil
     }
 
     private func schedulePreview(for itemID: UUID, requireHoverMatch: Bool) {
@@ -682,7 +825,9 @@ struct ClipboardPanelView: View {
 
     private func clearPreviewState() {
         hoveredItemID = nil
+        isHoveringDetail = false
         cancelPendingPreviewTask()
+        cancelPendingPreviewDismiss()
         viewModel.clearPreview()
     }
 
