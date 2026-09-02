@@ -4,6 +4,7 @@ struct AppSettings: Codable, Equatable {
     var launchAtLogin: Bool
     var hotkeyPreset: HotkeyPreset
     var themeMode: ThemeMode
+    var panelStyle: PanelStyle
     var maxItemCount: Int
     var maxRetentionDays: Int
     var ignoreConsecutiveDuplicates: Bool
@@ -20,6 +21,7 @@ struct AppSettings: Codable, Equatable {
         launchAtLogin: false,
         hotkeyPreset: .commandSemicolon,
         themeMode: .followSystem,
+        panelStyle: .glass,
         maxItemCount: 300,
         maxRetentionDays: 30,
         ignoreConsecutiveDuplicates: true,
@@ -33,6 +35,7 @@ struct AppSettings: Codable, Equatable {
         case launchAtLogin
         case hotkeyPreset
         case themeMode
+        case panelStyle
         case maxItemCount
         case maxRetentionDays
         case ignoreConsecutiveDuplicates
@@ -46,6 +49,7 @@ struct AppSettings: Codable, Equatable {
         launchAtLogin: Bool,
         hotkeyPreset: HotkeyPreset,
         themeMode: ThemeMode,
+        panelStyle: PanelStyle = .glass,
         maxItemCount: Int,
         maxRetentionDays: Int,
         ignoreConsecutiveDuplicates: Bool,
@@ -57,6 +61,7 @@ struct AppSettings: Codable, Equatable {
         self.launchAtLogin = launchAtLogin
         self.hotkeyPreset = hotkeyPreset
         self.themeMode = themeMode
+        self.panelStyle = panelStyle
         self.maxItemCount = maxItemCount
         self.maxRetentionDays = maxRetentionDays
         self.ignoreConsecutiveDuplicates = ignoreConsecutiveDuplicates
@@ -71,6 +76,7 @@ struct AppSettings: Codable, Equatable {
         launchAtLogin = try container.decode(Bool.self, forKey: .launchAtLogin)
         hotkeyPreset = try container.decodeIfPresent(HotkeyPreset.self, forKey: .hotkeyPreset) ?? .commandSemicolon
         themeMode = try container.decode(ThemeMode.self, forKey: .themeMode)
+        panelStyle = try container.decodeIfPresent(PanelStyle.self, forKey: .panelStyle) ?? .glass
         maxItemCount = try container.decode(Int.self, forKey: .maxItemCount)
         maxRetentionDays = try container.decode(Int.self, forKey: .maxRetentionDays)
         ignoreConsecutiveDuplicates = try container.decode(Bool.self, forKey: .ignoreConsecutiveDuplicates)

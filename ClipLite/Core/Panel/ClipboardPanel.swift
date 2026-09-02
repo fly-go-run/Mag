@@ -20,4 +20,33 @@ final class ClipboardPanel: NSPanel {
         hidesOnDeactivate = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
     }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        let targetScreen = screenContainingMost(of: frameRect) ?? screen ?? self.screen ?? NSScreen.main
+        guard let visible = targetScreen?.visibleFrame else {
+            return super.constrainFrameRect(frameRect, to: screen)
+        }
+
+        let padding: CGFloat = 8
+        let horizontalInset = min(padding, max(0, (visible.width - 1) / 2))
+        let verticalInset = min(padding, max(0, (visible.height - 1) / 2))
+        return PanelPlacementEngine.clamp(
+            frameRect,
+            within: visible.insetBy(dx: horizontalInset, dy: verticalInset)
+        )
+    }
+
+    private func screenContainingMost(of rect: CGRect) -> NSScreen? {
+        NSScreen.screens.max { lhs, rhs in
+            intersectionArea(lhs.frame, rect) < intersectionArea(rhs.frame, rect)
+        }
+    }
+
+    private func intersectionArea(_ lhs: CGRect, _ rhs: CGRect) -> CGFloat {
+        let intersection = lhs.intersection(rhs)
+        guard !intersection.isNull, intersection.width > 0, intersection.height > 0 else {
+            return 0
+        }
+        return intersection.width * intersection.height
+    }
 }

@@ -52,6 +52,16 @@ struct SettingsRootView: View {
                     Text("Dark").tag(ThemeMode.dark)
                 }
 
+                Picker("Panel Style", selection: panelStyleBinding) {
+                    ForEach(PanelStyle.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+
+                Text("Solid style is pure white with the Light theme and near-black with the Dark theme.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+
                 Text("If the shortcut conflicts with another app, ClipLite keeps the previous shortcut.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -231,6 +241,15 @@ struct SettingsRootView: View {
             get: { settingsManager.settings.themeMode },
             set: { value in
                 updateSettings { $0.themeMode = value }
+            }
+        )
+    }
+
+    private var panelStyleBinding: Binding<PanelStyle> {
+        Binding(
+            get: { settingsManager.settings.panelStyle },
+            set: { value in
+                updateSettings { $0.panelStyle = value }
             }
         )
     }

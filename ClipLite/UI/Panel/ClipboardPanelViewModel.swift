@@ -2,6 +2,11 @@ import AppKit
 import Combine
 import Foundation
 
+enum PanelDetailSide: Equatable {
+    case leading
+    case trailing
+}
+
 @MainActor
 final class ClipboardPanelViewModel: ObservableObject {
     enum ItemFilter: String, CaseIterable {
@@ -36,8 +41,11 @@ final class ClipboardPanelViewModel: ObservableObject {
     @Published private(set) var isSearchFieldFocused = false
     @Published private(set) var keyboardNavigationTick = 0
     @Published private(set) var presentationResetTick = 0
+    @Published private(set) var panelDismissalTick = 0
     @Published private(set) var activeFilter: ItemFilter = .all
     @Published private(set) var hotkeyDisplayName = AppSettings.default.hotkeyPreset.displayName
+    @Published private(set) var panelStyle: PanelStyle = .glass
+    @Published private(set) var panelDetailSide: PanelDetailSide = .trailing
 
     // Injected by the coordinator; runs a full-history search off the main thread.
     var searchExecutor: ((String, @escaping @Sendable ([ClipItem]) -> Void) -> Void)?
@@ -45,16 +53,31 @@ final class ClipboardPanelViewModel: ObservableObject {
     // Full-resolution previews are heavy; keep only a handful resident.
     private static let maxPreviewCacheEntries = 12
     private static let maxThumbnailCacheEntries = 300
+    // The bubble displays at most ~380pt; decode at 2x that so Retina stays crisp
+    // without handing the main thread a full-resolution bitmap.
+    private nonisolated static let previewMaxPixelSize: CGFloat = 800
+    // Matches ThumbnailGenerator's output size; also caps the fallback path where
+    // an item without a thumbnail file decodes its full-size source.
+    private nonisolated static let thumbnailMaxPixelSize: CGFloat = 280
+    // Loaded thumbnails are staged and published together so a burst of disk loads
+    // during scrolling causes one view invalidation instead of one per image.
+    private static let thumbnailFlushDelayNanoseconds: UInt64 = 80_000_000
 
     private var allItems: [ClipItem] = []
     private var searchGeneration = 0
     private var loadingThumbnailIDs: Set<UUID> = []
     private var loadingPreviewIDs: Set<UUID> = []
+    private var pendingThumbnails: [UUID: NSImage] = [:]
+    private var isThumbnailFlushScheduled = false
     private var previewCacheOrder: [UUID] = []
     private var thumbnailCacheOrder: [UUID] = []
     private let thumbnailLoadQueue = DispatchQueue(
         label: "com.cliplite.panel.thumbnail-loader",
         qos: .userInitiated
+    )
+    private let previewLoadQueue = DispatchQueue(
+        label: "com.cliplite.panel.preview-loader",
+        qos: .userInteractive
     )
 
     var selectedItem: ClipItem? {
@@ -140,6 +163,7 @@ final class ClipboardPanelViewModel: ObservableObject {
         previewCacheOrder = []
         loadingThumbnailIDs = []
         loadingPreviewIDs = []
+        pendingThumbnails = [:]
     }
 
     func selectFirstItem() {
@@ -187,7 +211,25 @@ final class ClipboardPanelViewModel: ObservableObject {
     @discardableResult
     func select(index: Int) -> Bool {
         guard items.indices.contains(index) else { return false }
+        guard selectedIndex != index else { return true }
         selectedIndex = index
+        return true
+    }
+
+    @discardableResult
+    func select(id: UUID) -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == id }) else {
+            return false
+        }
+        return select(index: index)
+    }
+
+    @discardableResult
+    func selectAndShowPreview(id: UUID) -> Bool {
+        guard select(id: id) else {
+            return false
+        }
+        showPreview(for: id)
         return true
     }
 
@@ -195,10 +237,16 @@ final class ClipboardPanelViewModel: ObservableObject {
         guard items.contains(where: { $0.id == itemID }) else {
             return
         }
+        guard previewedItemID != itemID else {
+            return
+        }
         previewedItemID = itemID
     }
 
     func clearPreview() {
+        guard previewedItemID != nil else {
+            return
+        }
         previewedItemID = nil
     }
 
@@ -297,8 +345,26 @@ final class ClipboardPanelViewModel: ObservableObject {
         presentationResetTick &+= 1
     }
 
+    func notifyPanelDismissed() {
+        panelDismissalTick &+= 1
+    }
+
     func updateHotkeyDisplayName(_ displayName: String) {
         hotkeyDisplayName = displayName
+    }
+
+    func updatePanelStyle(_ style: PanelStyle) {
+        guard style != panelStyle else {
+            return
+        }
+        panelStyle = style
+    }
+
+    func updatePanelDetailSide(_ side: PanelDetailSide) {
+        guard side != panelDetailSide else {
+            return
+        }
+        panelDetailSide = side
     }
 
     func thumbnail(for item: ClipItem) -> NSImage? {
@@ -439,6 +505,7 @@ final class ClipboardPanelViewModel: ObservableObject {
         previewCacheOrder = previewCacheOrder.filter { validIDs.contains($0) }
         loadingThumbnailIDs = Set(loadingThumbnailIDs.filter { validIDs.contains($0) })
         loadingPreviewIDs = Set(loadingPreviewIDs.filter { validIDs.contains($0) })
+        pendingThumbnails = pendingThumbnails.filter { validIDs.contains($0.key) }
     }
 
     private func loadThumbnailIfNeeded(for item: ClipItem) {
@@ -453,19 +520,48 @@ final class ClipboardPanelViewModel: ObservableObject {
         thumbnailLoadQueue.async { [relativePath] in
             let image: NSImage?
             if let absoluteURL = try? AppPaths.resolveRelativePath(relativePath) {
-                image = NSImage(contentsOf: absoluteURL)
+                image = PreviewImageLoader.decodedImage(
+                    contentsOf: absoluteURL,
+                    maxPixelSize: Self.thumbnailMaxPixelSize
+                )
             } else {
                 image = nil
             }
 
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.loadingThumbnailIDs.remove(itemID)
-                guard self.items.contains(where: { $0.id == itemID }) else { return }
-                if let image {
-                    self.storeThumbnail(image, for: itemID)
+                guard let image else {
+                    self.loadingThumbnailIDs.remove(itemID)
+                    return
                 }
+                // Stays in loadingThumbnailIDs until the flush publishes it, so
+                // interim body evaluations don't schedule a duplicate disk load.
+                self.pendingThumbnails[itemID] = image
+                self.scheduleThumbnailFlush()
             }
+        }
+    }
+
+    private func scheduleThumbnailFlush() {
+        guard !isThumbnailFlushScheduled else { return }
+        isThumbnailFlushScheduled = true
+
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: Self.thumbnailFlushDelayNanoseconds)
+            self?.flushPendingThumbnails()
+        }
+    }
+
+    private func flushPendingThumbnails() {
+        isThumbnailFlushScheduled = false
+        guard !pendingThumbnails.isEmpty else { return }
+
+        let staged = pendingThumbnails
+        pendingThumbnails = [:]
+        for (itemID, image) in staged {
+            loadingThumbnailIDs.remove(itemID)
+            guard allItems.contains(where: { $0.id == itemID }) else { continue }
+            storeThumbnail(image, for: itemID)
         }
     }
 
@@ -478,10 +574,13 @@ final class ClipboardPanelViewModel: ObservableObject {
         loadingPreviewIDs.insert(item.id)
 
         let itemID = item.id
-        thumbnailLoadQueue.async { [relativePath] in
+        previewLoadQueue.async { [relativePath] in
             let image: NSImage?
             if let absoluteURL = try? AppPaths.resolveRelativePath(relativePath) {
-                image = NSImage(contentsOf: absoluteURL)
+                image = PreviewImageLoader.decodedImage(
+                    contentsOf: absoluteURL,
+                    maxPixelSize: Self.previewMaxPixelSize
+                )
             } else {
                 image = nil
             }
