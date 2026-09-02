@@ -3,6 +3,8 @@ import Foundation
 
 @MainActor
 final class PanelKeyEventRouter {
+    private static let textNavigationKeyCodes: Set<Int> = [115, 116, 119, 121, 125, 126]
+
     private var localMonitor: Any?
 
     private let onMoveUp: () -> Void
@@ -99,6 +101,10 @@ final class PanelKeyEventRouter {
             return true
         }
 
+        if shouldPassNavigationToTextView(event) {
+            return false
+        }
+
         switch Int(event.keyCode) {
         case 126: // up
             onMoveUp()
@@ -130,6 +136,13 @@ final class PanelKeyEventRouter {
         default:
             return false
         }
+    }
+
+    private func shouldPassNavigationToTextView(_ event: NSEvent) -> Bool {
+        guard Self.textNavigationKeyCodes.contains(Int(event.keyCode)) else {
+            return false
+        }
+        return event.window?.firstResponder is NSTextView
     }
 
     private func handleConfirm(event: NSEvent) -> Bool {

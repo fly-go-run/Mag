@@ -125,20 +125,20 @@ final class InputAnchorLocator {
         return (rawValue as! AXValue)
     }
 
-    private func convertAXRectToAppKit(_ rect: CGRect) -> NSRect {
-        for screen in NSScreen.screens {
-            let convertedY = screen.frame.maxY - rect.origin.y - rect.height
-            let converted = CGRect(
-                x: rect.origin.x,
-                y: convertedY,
-                width: rect.width,
-                height: rect.height
-            )
-            if screen.frame.intersects(converted) {
-                return converted
-            }
+    private func convertAXRectToAppKit(_ rect: CGRect) -> NSRect? {
+        guard let primaryScreen = NSScreen.screens.first else {
+            return nil
         }
 
-        return rect
+        let converted = CGRect(
+            x: rect.origin.x,
+            y: primaryScreen.frame.maxY - rect.maxY,
+            width: rect.width,
+            height: rect.height
+        )
+        guard NSScreen.screens.contains(where: { $0.frame.intersects(converted) }) else {
+            return nil
+        }
+        return converted
     }
 }

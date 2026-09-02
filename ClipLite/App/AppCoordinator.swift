@@ -19,7 +19,6 @@ final class AppCoordinator {
     private let viewModel = ClipboardPanelViewModel()
     private let permissionService = AccessibilityPermissionService()
     private let pasteFeedbackController = PasteFeedbackController()
-    private lazy var inputAnchorLocator = InputAnchorLocator(permissionService: permissionService)
     private let settingsManager = SettingsManager()
     private let startupManager = StartupManager()
 
@@ -103,6 +102,7 @@ final class AppCoordinator {
 
         statusBarController = StatusBarController(delegate: self)
         updateHotkeyPresentation()
+        viewModel.updatePanelStyle(settingsManager.settings.panelStyle)
         updateStatusBarMetadata()
 
         pasteExecutor.onDidWritePasteboard = { [weak self] changeCount in
@@ -118,9 +118,45 @@ final class AppCoordinator {
         self.hotkeyManager = hotkeyManager
         applyHotkey(settingsManager.settings.resolvedHotkey)
 
-        showWelcomeIfNeeded()
+        if !applyDevelopmentLaunchOverrides() {
+            showWelcomeIfNeeded()
+        }
 
         Logger.info("ClipLite started")
+    }
+
+    /// Debug-only launch flags for visual testing against an isolated HOME:
+    /// `--panel-style glass|paper|solid`, `--theme light|dark|followSystem`,
+    /// `--show-panel-on-launch`. Returns true when the welcome flow should be skipped.
+    private func applyDevelopmentLaunchOverrides() -> Bool {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+
+        func value(after flag: String) -> String? {
+            guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else {
+                return nil
+            }
+            return arguments[index + 1]
+        }
+
+        if let style = value(after: "--panel-style").flatMap(PanelStyle.init(rawValue:)) {
+            settingsManager.update { $0.panelStyle = style }
+        }
+        if let mode = value(after: "--theme").flatMap(ThemeMode.init(rawValue:)) {
+            settingsManager.update { $0.themeMode = mode }
+        }
+
+        guard arguments.contains("--show-panel-on-launch") else {
+            return false
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            self?.showPanel()
+        }
+        return true
+        #else
+        return false
+        #endif
     }
 
     private func showWelcomeIfNeeded() {
@@ -261,6 +297,7 @@ final class AppCoordinator {
                     self.applyHotkey(currentSettings.resolvedHotkey)
                 }
                 self.applyTheme(currentSettings.themeMode)
+                self.viewModel.updatePanelStyle(currentSettings.panelStyle)
                 self.refreshItemsFromStore()
                 self.updateHotkeyPresentation()
 
@@ -673,20 +710,46 @@ final class AppCoordinator {
     private func showPanel() {
         refreshItemsFromStore()
         viewModel.prepareForPresentation()
-        let anchorRect = inputAnchorLocator.focusedElementFrameInScreen()
-        if let anchorRect {
-            Logger.debug("Panel anchor resolved: x=\(Int(anchorRect.origin.x)) y=\(Int(anchorRect.origin.y)) w=\(Int(anchorRect.width)) h=\(Int(anchorRect.height))")
-        } else {
-            Logger.debug("Panel anchor unavailable; falling back to top-centered frame")
+        var anchorPoint = NSEvent.mouseLocation
+        var makeKey = true
+        #if DEBUG
+        // `--debug-anchor X,Y` pins the panel for screenshots; `--debug-no-key`
+        // keeps it from stealing keyboard focus while a script drives it.
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "--debug-anchor"), index + 1 < arguments.count {
+            let parts = arguments[index + 1].split(separator: ",").compactMap { Double($0) }
+            if parts.count == 2 {
+                anchorPoint = CGPoint(x: parts[0], y: parts[1])
+            }
         }
-        panelController.show(anchorRect: anchorRect)
+        makeKey = !arguments.contains("--debug-no-key")
+        #endif
+        Logger.debug("Panel mouse anchor: x=\(Int(anchorPoint.x)) y=\(Int(anchorPoint.y))")
+        panelController.show(anchorPoint: anchorPoint, makeKey: makeKey)
+        #if DEBUG
+        // `--debug-auto-preview` opens the preview of the first item shortly after
+        // the panel appears, closes it, then reopens it, so both directions of the
+        // expand/collapse path can be exercised and captured without a mouse.
+        if arguments.contains("--debug-auto-preview") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                guard let self, let first = self.viewModel.items.first else { return }
+                self.viewModel.selectAndShowPreview(id: first.id)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                self?.viewModel.clearPreview()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+                guard let self, let first = self.viewModel.items.first else { return }
+                self.viewModel.selectAndShowPreview(id: first.id)
+            }
+        }
+        #endif
         viewModel.notifyPresentationReset()
         keyRouter.start()
         Logger.debug("Clipboard panel shown")
     }
 
     private func hidePanel() {
-        viewModel.clearPreview()
         panelController.hide()
         keyRouter.stop()
         Logger.debug("Clipboard panel hidden")

@@ -5,10 +5,9 @@ struct ClipboardPanelView: View {
     private static let listWidth: CGFloat = 360
     private static let panelHeight: CGFloat = 480
     private static let detailWidth: CGFloat = 380
-    private static let totalWidth: CGFloat = listWidth + detailWidth + 8
-    private static let previewHoverDelayNanoseconds: UInt64 = 400_000_000
+    private static let previewHoverDelayNanoseconds: UInt64 = 120_000_000
+    private static let previewKeyboardDelayNanoseconds: UInt64 = 60_000_000
     private static let keyboardScrollAnimationDuration = 0.12
-    private static let hoverSuppressionAfterKeyboardNanoseconds: UInt64 = 220_000_000
 
     @ObservedObject var viewModel: ClipboardPanelViewModel
     let onConfirmSelection: () -> Void
@@ -19,26 +18,57 @@ struct ClipboardPanelView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredItemID: UUID?
     @State private var pendingPreviewTask: Task<Void, Never>?
-    @State private var pendingHoverSuppressionTask: Task<Void, Never>?
-    @State private var isHoverSelectionSuppressed = false
+    @State private var pendingPreviewItemID: UUID?
+    @State private var previewGeneration: UInt64 = 0
+    @State private var pointerInteractionPolicy = PointerInteractionPolicy()
     @State private var scrollEventMonitor: Any?
+    @State private var isListScrolling = false
+    @State private var detailContentCache = TextDetailContentCache()
+
+    private var theme: PanelTheme {
+        PanelTheme.resolve(style: viewModel.panelStyle, colorScheme: colorScheme)
+    }
+
+    private var detailTransitionEdge: Edge {
+        viewModel.panelDetailSide == .leading ? .leading : .trailing
+    }
+
+    // The edge the list column is anchored to. The window and the SwiftUI content
+    // change width on different turns of the run loop, so for a frame or two the
+    // content can be wider or narrower than the hosting view. It must stay pinned
+    // to this edge throughout — otherwise NSHostingView centres it and the list
+    // slides sideways while the bubble is clipped at the window edge.
+    private var anchorAlignment: Alignment {
+        viewModel.panelDetailSide == .leading ? .topTrailing : .topLeading
+    }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            panelSurface
+        // A clear base that always adopts the hosting view's size, with the real
+        // content overlaid: an overlay never changes its base's size, so the root
+        // can't outgrow the window and trigger centring, whatever width the content
+        // currently has.
+        Color.clear
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: anchorAlignment) {
+                HStack(alignment: .top, spacing: 8) {
+                    if viewModel.panelDetailSide == .leading {
+                        detailColumn
+                    }
 
-            if let item = viewModel.previewedItem {
-                detailPane(for: item)
-                    .frame(width: Self.detailWidth, alignment: .leading)
-                    .padding(.top, 22)
-                    .transition(.opacity.combined(with: .move(edge: .trailing)))
-            } else {
-                Spacer()
-                    .frame(width: Self.detailWidth)
+                    panelSurface
+
+                    if viewModel.panelDetailSide == .trailing {
+                        detailColumn
+                    }
+                }
+                .frame(height: Self.panelHeight, alignment: .top)
             }
-        }
-        .frame(width: Self.totalWidth, height: Self.panelHeight, alignment: .leading)
-        .animation(.easeInOut(duration: 0.14), value: viewModel.previewedItemID)
+        // While the list is live-scrolling, collapse instantly: an animated
+        // transition would re-layout the whole panel per frame right as the scroll starts.
+        .animation(
+            isListScrolling ? nil : .easeInOut(duration: 0.10),
+            value: viewModel.previewedItemID != nil
+        )
         .onChange(of: viewModel.searchFocusTick) { _ in
             DispatchQueue.main.async {
                 isSearchFieldFocused = true
@@ -71,27 +101,48 @@ struct ClipboardPanelView: View {
                 cancelPendingPreviewTask()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification)) { notification in
-            // Only scrolling the history list invalidates hover state; scrolling
-            // inside the detail bubble (right side) must not dismiss it.
-            guard let scrollView = notification.object as? NSScrollView,
-                  scrollView.window is ClipboardPanel else {
+        .onChange(of: viewModel.panelDismissalTick) { _ in
+            clearPreviewState()
+            pointerInteractionPolicy.reset()
+            isListScrolling = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSScrollView.willStartLiveScrollNotification)) { notification in
+            guard isHistoryListScrollNotification(notification) else {
                 return
             }
-
-            let originXInWindow = scrollView.convert(scrollView.bounds.origin, to: nil).x
-            if originXInWindow < Self.listWidth {
-                clearPreviewState()
+            isListScrolling = true
+            pointerInteractionPolicy.beginScrolling()
+            clearPreviewState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSScrollView.didEndLiveScrollNotification)) { notification in
+            guard isHistoryListScrollNotification(notification) else {
+                return
             }
+            isListScrolling = false
+            pointerInteractionPolicy.endScrolling()
         }
         .onAppear {
             installScrollEventMonitorIfNeeded()
         }
         .onDisappear {
             clearPreviewState()
-            cancelHoverSuppressionTask()
+            pointerInteractionPolicy.reset()
+            isListScrolling = false
             removeScrollEventMonitor()
             viewModel.setSearchFieldFocused(false)
+        }
+    }
+
+    @ViewBuilder
+    private var detailColumn: some View {
+        if let item = viewModel.previewedItem {
+            detailPane(for: item)
+                .frame(
+                    width: Self.detailWidth,
+                    alignment: viewModel.panelDetailSide == .leading ? .trailing : .leading
+                )
+                .padding(.top, 22)
+                .transition(.opacity.combined(with: .move(edge: detailTransitionEdge)))
         }
     }
 
@@ -103,26 +154,32 @@ struct ClipboardPanelView: View {
                 filterRow
 
                 Divider()
-                    .overlay(Color.primary.opacity(0.06))
+                    .overlay(theme.divider)
 
                 if viewModel.items.isEmpty {
                     emptyState
                 } else {
-                    ScrollView {
+                    ScrollView(.vertical) {
                         LazyVStack(spacing: 1) {
                             ForEach(Array(viewModel.items.enumerated()), id: \.element.id) { index, item in
                                 row(item: item, index: index)
                                     .id(item.id)
                             }
                         }
+                        // A vertical ScrollView does not guarantee that lazily-created
+                        // rows keep the viewport width. A long single-line clip can
+                        // otherwise grow the LazyVStack after it scrolls on-screen,
+                        // shifting the entire list under the panel's clipping mask.
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 4)
                         .padding(.top, 4)
                         .padding(.bottom, 2)
                     }
+                    .frame(maxWidth: .infinity)
                 }
 
                 Divider()
-                    .overlay(Color.primary.opacity(0.06))
+                    .overlay(theme.divider)
 
                 hintBar
                     .padding(.vertical, 4)
@@ -135,18 +192,18 @@ struct ClipboardPanelView: View {
             }
         }
         .frame(width: Self.listWidth, height: Self.panelHeight)
-        .background(backgroundLayer)
+        .background(PanelSurfaceView(surface: theme.panelSurface))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(adaptive(Color.white.opacity(0.1), Color.black.opacity(0.14)), lineWidth: 1)
+                .stroke(theme.panelBorder, lineWidth: 1)
         )
-        .shadow(color: adaptive(.black.opacity(0.22), .black.opacity(0.12)), radius: 10, x: 0, y: 4)
+        .shadow(color: theme.panelShadow, radius: 10, x: 0, y: 4)
     }
 
     @ViewBuilder
     private func row(item: ClipItem, index: Int) -> some View {
-        let selected = viewModel.selectedIndex == index
+        let selected = viewModel.selectedItem?.id == item.id
 
         HStack(spacing: 9) {
             leadingView(for: item, selected: selected)
@@ -154,7 +211,8 @@ struct ClipboardPanelView: View {
             Text(highlightedPreview(for: item))
                 .font(.system(size: 12.5))
                 .lineLimit(1)
-                .foregroundStyle(selected ? Color.white : Color.primary)
+                .truncationMode(.tail)
+                .foregroundStyle(selected ? theme.rowSelectedText : Color.primary)
                 .multilineTextAlignment(.leading)
 
             Spacer(minLength: 4)
@@ -162,11 +220,15 @@ struct ClipboardPanelView: View {
             if item.pinned {
                 Image(systemName: "pin.fill")
                     .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(selected ? Color.white.opacity(0.9) : Color.orange.opacity(0.8))
+                    .foregroundStyle(selected ? theme.rowSelectedText.opacity(0.9) : theme.pinAccent)
             }
 
             shortcutLabel(index: index, selected: selected)
         }
+        // Constrain every row to the list viewport. This is intentionally before
+        // padding so the outer row, including its insets, remains exactly as wide
+        // as the ScrollView instead of adopting a long clip's ideal text width.
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 9)
         .padding(.vertical, 4.5)
         .background(
@@ -175,18 +237,23 @@ struct ClipboardPanelView: View {
         )
         .contentShape(Rectangle())
         .onTapGesture {
-            _ = viewModel.select(index: index)
+            showPreviewImmediately(for: item.id)
         }
-        .onHover { isHovering in
-            handleHover(isHovering: isHovering, itemID: item.id, index: index)
+        .onContinuousHover(coordinateSpace: .global) { phase in
+            switch phase {
+            case .active:
+                handlePointerActive(at: NSEvent.mouseLocation, itemID: item.id)
+            case .ended:
+                handlePointerExit(itemID: item.id)
+            }
         }
         .simultaneousGesture(TapGesture(count: 2).onEnded {
-            viewModel.select(index: index)
+            viewModel.select(id: item.id)
             onConfirmSelection()
         })
         .contextMenu {
             Button("Paste") {
-                if viewModel.select(index: index) {
+                if viewModel.select(id: item.id) {
                     onConfirmSelection()
                 }
             }
@@ -231,7 +298,7 @@ struct ClipboardPanelView: View {
         var searchStart = attributed.startIndex
         while searchStart < attributed.endIndex,
               let range = attributed[searchStart...].range(of: keyword, options: [.caseInsensitive]) {
-            attributed[range].backgroundColor = Color.yellow.opacity(0.4)
+            attributed[range].backgroundColor = theme.searchHighlight
             attributed[range].font = .system(size: 12, weight: .bold)
             searchStart = range.upperBound
         }
@@ -265,10 +332,10 @@ struct ClipboardPanelView: View {
 
     private func rowBackground(selected: Bool, hovered: Bool) -> Color {
         if selected {
-            return Color.accentColor
+            return theme.rowSelectedFill
         }
         if hovered {
-            return Color.primary.opacity(0.05)
+            return theme.rowHoverFill
         }
         return .clear
     }
@@ -289,11 +356,11 @@ struct ClipboardPanelView: View {
         } else {
             Image(systemName: symbolName(for: item.type))
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(selected ? Color.white.opacity(0.9) : Color.secondary)
+                .foregroundStyle(selected ? theme.rowSelectedText.opacity(0.9) : Color.secondary)
                 .frame(width: 24, height: 24)
                 .background(
                     RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                        .fill(selected ? Color.white.opacity(0.14) : Color.primary.opacity(0.05))
+                        .fill(selected ? theme.rowSelectedText.opacity(0.14) : Color.primary.opacity(0.05))
                 )
         }
     }
@@ -317,7 +384,7 @@ struct ClipboardPanelView: View {
             Text("⌘\(index + 1)")
                 .font(.system(size: 10, weight: .medium, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(selected ? Color.white.opacity(0.8) : Color.secondary.opacity(0.65))
+                .foregroundStyle(selected ? theme.rowSelectedText.opacity(0.8) : Color.secondary.opacity(0.65))
         }
     }
 
@@ -325,7 +392,7 @@ struct ClipboardPanelView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(isSearchFieldFocused ? Color.accentColor : Color.secondary)
+                .foregroundStyle(isSearchFieldFocused ? theme.accent : Color.secondary)
 
             TextField("Search clipboard history", text: searchTextBinding)
                 .textFieldStyle(.plain)
@@ -396,14 +463,14 @@ struct ClipboardPanelView: View {
 
         Text(title)
             .font(.system(size: 11, weight: isActive ? .semibold : .regular))
-            .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+            .foregroundStyle(isActive ? theme.accent : Color.secondary)
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 7)
             .padding(.vertical, 3.5)
             .background(
                 Capsule(style: .continuous)
-                    .fill(isActive ? Color.accentColor.opacity(0.14) : Color.clear)
+                    .fill(isActive ? theme.accent.opacity(0.14) : Color.clear)
             )
             .contentShape(Capsule(style: .continuous))
             .onTapGesture {
@@ -438,14 +505,6 @@ struct ClipboardPanelView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var backgroundLayer: some View {
-        ZStack {
-            VisualEffectView(material: colorScheme == .dark ? .hudWindow : .popover, blendingMode: .behindWindow)
-            (colorScheme == .dark ? Color.black.opacity(0.18) : Color.white.opacity(0.35))
-        }
-    }
-
-
     @ViewBuilder
     private func detailPane(for item: ClipItem) -> some View {
         if item.type.supportsVisualPreview {
@@ -456,9 +515,12 @@ struct ClipboardPanelView: View {
     }
 
     private func textDetailBubble(for item: ClipItem) -> some View {
-        let content = detailTitle(for: item)
-        let swatchColor = parsedSwatchColor(from: content)
-        let linkURL = parsedLink(from: content)
+        // Derived once per item and memoized: trimming, code detection, and link
+        // parsing over large clips are too heavy to redo on every body evaluation.
+        let content = detailContentCache.content(for: item)
+        let swatchColor = content.swatch.map {
+            Color(red: $0.red, green: $0.green, blue: $0.blue)
+        }
 
         return bubbleContainer {
             VStack(alignment: .leading, spacing: 7) {
@@ -477,19 +539,27 @@ struct ClipboardPanelView: View {
                     }
                 }
 
-                if isLongContent(content) {
-                    ScrollView {
-                        detailTextView(content: content, linkURL: linkURL)
-                    }
+                if content.isLong {
+                    LongTextPreviewView(
+                        itemID: item.id,
+                        text: content.title,
+                        usesMonospacedFont: content.usesMonospacedFont,
+                        linkURL: content.linkURL
+                    )
+                    .frame(maxWidth: .infinity)
                     .frame(height: 360)
                 } else {
-                    detailTextView(content: content, linkURL: linkURL)
+                    detailTextView(
+                        content: content.title,
+                        usesMonospacedFont: content.usesMonospacedFont,
+                        linkURL: content.linkURL
+                    )
                 }
 
                 HStack(spacing: 4) {
                     Image(systemName: symbolName(for: item.type))
                         .font(.system(size: 9.5, weight: .medium))
-                    Text(detailSubtitle(for: item))
+                    Text(detailSubtitle(for: item, content: content))
                         .font(.system(size: 10.5))
                 }
                 .foregroundStyle(Color.secondary)
@@ -497,24 +567,20 @@ struct ClipboardPanelView: View {
         }
     }
 
-    private func isLongContent(_ content: String) -> Bool {
-        content.count > 280 || content.filter { $0 == "\n" }.count > 9
-    }
-
     @ViewBuilder
-    private func detailTextView(content: String, linkURL: URL?) -> some View {
+    private func detailTextView(content: String, usesMonospacedFont: Bool, linkURL: URL?) -> some View {
         Group {
             if let linkURL {
                 Link(destination: linkURL) {
                     Text(content)
                         .font(.system(size: 13))
                         .underline()
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(theme.accent)
                         .multilineTextAlignment(.leading)
                 }
             } else {
                 Text(content)
-                    .font(looksLikeCode(content)
+                    .font(usesMonospacedFont
                         ? .system(size: 12, design: .monospaced)
                         : .system(size: 13))
                     .foregroundStyle(Color.primary)
@@ -525,57 +591,6 @@ struct ClipboardPanelView: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func parsedLink(from content: String) -> URL? {
-        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.contains(where: \.isWhitespace),
-              trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://"),
-              let url = URL(string: trimmed) else {
-            return nil
-        }
-        return url
-    }
-
-    private func parsedSwatchColor(from content: String) -> Color? {
-        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("#") else {
-            return nil
-        }
-
-        let hex = String(trimmed.dropFirst())
-        guard hex.count == 6 || hex.count == 3 || hex.count == 8,
-              hex.allSatisfy(\.isHexDigit) else {
-            return nil
-        }
-
-        var normalized = hex
-        if normalized.count == 3 {
-            normalized = normalized.map { "\($0)\($0)" }.joined()
-        }
-        if normalized.count == 8 {
-            normalized = String(normalized.prefix(6))
-        }
-
-        var value: UInt64 = 0
-        guard Scanner(string: normalized).scanHexInt64(&value) else {
-            return nil
-        }
-
-        return Color(
-            red: Double((value >> 16) & 0xFF) / 255,
-            green: Double((value >> 8) & 0xFF) / 255,
-            blue: Double(value & 0xFF) / 255
-        )
-    }
-
-    private func looksLikeCode(_ content: String) -> Bool {
-        guard content.contains("\n") else {
-            return false
-        }
-
-        let markers = ["{", "};", "()", "=>", "</", "#!/", "func ", "def ", "import ", "class ", "let ", "var ", "const ", "$ ", "if ", "return "]
-        return markers.contains { content.contains($0) }
     }
 
     private func imagePreviewBubble(for item: ClipItem) -> some View {
@@ -633,39 +648,22 @@ struct ClipboardPanelView: View {
             .padding(.vertical, 12)
             .frame(width: contentWidth.map { $0 + 28 }, alignment: .leading)
             .frame(maxWidth: contentWidth == nil ? Self.detailWidth - 12 : nil, alignment: .leading)
-            .background(
-                ZStack {
-                    VisualEffectView(material: .popover, blendingMode: .behindWindow)
-                    (colorScheme == .dark ? Color.black.opacity(0.14) : Color.white.opacity(0.4))
-                }
-            )
+            .background(PanelSurfaceView(surface: theme.bubbleSurface))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.primary.opacity(0.1), lineWidth: 1)
+                    .stroke(theme.bubbleBorder, lineWidth: 1)
             )
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.3 : 0.14), radius: 14, x: 0, y: 5)
+            .shadow(color: theme.bubbleShadow, radius: 14, x: 0, y: 5)
     }
 
-    private func detailTitle(for item: ClipItem) -> String {
-        if item.type == .file {
-            let filePaths = item.fileURLs.map(\.path)
-            if !filePaths.isEmpty {
-                return filePaths.joined(separator: "\n")
-            }
-        }
-
-        if let textContent = item.textContent?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !textContent.isEmpty {
-            return textContent
-        }
-        return item.textPreview
-    }
-
-    private func detailSubtitle(for item: ClipItem) -> String {
+    private func detailSubtitle(for item: ClipItem, content: TextDetailContent) -> String {
         var parts = [typeLabel(for: item.type)]
-        if let content = item.textContent, item.type == .text {
-            parts.append("\(content.count) chars")
+        if let charCount = content.charCount {
+            parts.append("\(charCount) chars")
+        }
+        if content.isTruncated {
+            parts.append("preview truncated")
         }
         parts.append(item.createdAt.formatted(date: .omitted, time: .shortened))
         return parts.joined(separator: " · ")
@@ -744,42 +742,81 @@ struct ClipboardPanelView: View {
         colorScheme == .dark ? dark : light
     }
 
-    private func handleHover(isHovering: Bool, itemID: UUID, index: Int) {
-        if isHovering {
-            guard !isHoverSelectionSuppressed else {
-                return
-            }
-            hoveredItemID = itemID
-            _ = viewModel.select(index: index)
-            schedulePreview(for: itemID, requireHoverMatch: true)
+    private func handlePointerActive(at point: CGPoint, itemID: UUID) {
+        guard pointerInteractionPolicy.shouldHandlePointer(at: point) else {
+            return
+        }
+        guard hoveredItemID != itemID else {
+            return
+        }
+        guard viewModel.select(id: itemID) else {
             return
         }
 
-        if hoveredItemID == itemID {
-            hoveredItemID = nil
-        }
-
-        // Once shown, the preview stays (so the pointer can move into it to
-        // scroll or select text). Hovering another row replaces it; Esc,
-        // Space, or closing the panel dismisses it.
-        cancelPendingPreviewTask()
+        hoveredItemID = itemID
+        schedulePreview(for: itemID, requireHoverMatch: true)
     }
 
-    private func schedulePreview(for itemID: UUID, requireHoverMatch: Bool) {
+    private func showPreviewImmediately(for itemID: UUID) {
         cancelPendingPreviewTask()
+        _ = viewModel.selectAndShowPreview(id: itemID)
+    }
+
+    private func handlePointerExit(itemID: UUID) {
+        guard hoveredItemID == itemID else {
+            return
+        }
+
+        hoveredItemID = nil
+        // Once shown, the preview stays so the pointer can move into it.
+        // Only cancel a delayed preview that belongs to the exiting row.
+        cancelPendingPreviewTask(for: itemID)
+    }
+
+    private func schedulePreview(
+        for itemID: UUID,
+        requireHoverMatch: Bool,
+        requireExistingPreview: Bool = false,
+        delayNanoseconds: UInt64 = Self.previewHoverDelayNanoseconds
+    ) {
+        cancelPendingPreviewTask()
+        previewGeneration &+= 1
+        let generation = previewGeneration
+        pendingPreviewItemID = itemID
+
         pendingPreviewTask = Task { @MainActor in
+            defer {
+                if previewGeneration == generation {
+                    pendingPreviewTask = nil
+                    pendingPreviewItemID = nil
+                }
+            }
+
             do {
-                try await Task.sleep(nanoseconds: Self.previewHoverDelayNanoseconds)
+                try await Task.sleep(nanoseconds: delayNanoseconds)
             } catch {
                 return
             }
 
-            guard !Task.isCancelled else {
+            guard !Task.isCancelled,
+                  previewGeneration == generation,
+                  pendingPreviewItemID == itemID else {
                 return
             }
-            if requireHoverMatch, hoveredItemID != itemID {
+            if requireExistingPreview, viewModel.previewedItemID == nil {
                 return
             }
+            if requireHoverMatch {
+                guard hoveredItemID == itemID,
+                      pointerInteractionPolicy.canPresentPreview else {
+                    return
+                }
+            } else {
+                guard viewModel.selectedItem?.id == itemID else {
+                    return
+                }
+            }
+
             viewModel.showPreview(for: itemID)
         }
     }
@@ -790,9 +827,30 @@ struct ClipboardPanelView: View {
         viewModel.clearPreview()
     }
 
-    private func cancelPendingPreviewTask() {
+    private func cancelPendingPreviewTask(for itemID: UUID? = nil) {
+        if let itemID, pendingPreviewItemID != itemID {
+            return
+        }
+
+        previewGeneration &+= 1
         pendingPreviewTask?.cancel()
         pendingPreviewTask = nil
+        pendingPreviewItemID = nil
+    }
+
+    private func isHistoryListScrollNotification(_ notification: Notification) -> Bool {
+        guard let scrollView = notification.object as? NSScrollView,
+              let panel = scrollView.window as? ClipboardPanel,
+              let contentView = panel.contentView else {
+            return false
+        }
+
+        return ScrollEventPolicy.isHistoryListScrollView(
+            scrollFrame: scrollView.convert(scrollView.bounds, to: nil),
+            contentFrame: contentView.convert(contentView.bounds, to: nil),
+            isPanelExpanded: viewModel.previewedItemID != nil,
+            detailOnLeadingSide: viewModel.panelDetailSide == .leading
+        )
     }
 
     private func installScrollEventMonitorIfNeeded() {
@@ -828,54 +886,41 @@ struct ClipboardPanelView: View {
         )
     }
 
-    private func cancelHoverSuppressionTask() {
-        pendingHoverSuppressionTask?.cancel()
-        pendingHoverSuppressionTask = nil
-        isHoverSelectionSuppressed = false
-    }
-
-    private func suppressHoverSelectionAfterKeyboardNavigation() {
-        pendingHoverSuppressionTask?.cancel()
-        pendingHoverSuppressionTask = nil
-        isHoverSelectionSuppressed = true
-
-        pendingHoverSuppressionTask = Task { @MainActor in
-            do {
-                try await Task.sleep(nanoseconds: Self.hoverSuppressionAfterKeyboardNanoseconds)
-            } catch {
-                return
-            }
-
-            guard !Task.isCancelled else {
-                return
-            }
-            isHoverSelectionSuppressed = false
-            pendingHoverSuppressionTask = nil
-        }
-    }
-
     private func handleKeyboardNavigationSelectionChange(scrollProxy: ScrollViewProxy) {
-        suppressHoverSelectionAfterKeyboardNavigation()
+        let shouldKeepPreviewOpen = viewModel.previewedItemID != nil
+        pointerInteractionPolicy.suppressUntilPointerMoves()
         hoveredItemID = nil
         cancelPendingPreviewTask()
-        viewModel.clearPreview()
 
-        guard let selectedItemID = viewModel.selectedItem?.id else {
+        guard let selectedItem = viewModel.selectedItem else {
+            viewModel.clearPreview()
             return
         }
+        let selectedItemID = selectedItem.id
 
         withAnimation(.easeInOut(duration: Self.keyboardScrollAnimationDuration)) {
             scrollProxy.scrollTo(selectedItemID, anchor: .center)
         }
 
         guard !viewModel.isSearchFieldFocused else {
+            viewModel.clearPreview()
             return
         }
-        schedulePreview(for: selectedItemID, requireHoverMatch: false)
+        if shouldKeepPreviewOpen && !selectedItem.type.supportsVisualPreview {
+            viewModel.showPreview(for: selectedItemID)
+        } else {
+            schedulePreview(
+                for: selectedItemID,
+                requireHoverMatch: false,
+                requireExistingPreview: shouldKeepPreviewOpen,
+                delayNanoseconds: Self.previewKeyboardDelayNanoseconds
+            )
+        }
     }
 
     private func handlePresentationReset(scrollProxy: ScrollViewProxy) {
-        cancelHoverSuppressionTask()
+        pointerInteractionPolicy.reset()
+        pointerInteractionPolicy.suppressUntilPointerMoves()
         hoveredItemID = nil
         cancelPendingPreviewTask()
 
@@ -897,24 +942,5 @@ private struct BubblePointer: Shape {
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
         path.closeSubpath()
         return path
-    }
-}
-
-private struct VisualEffectView: NSViewRepresentable {
-    let material: NSVisualEffectView.Material
-    let blendingMode: NSVisualEffectView.BlendingMode
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = material
-        view.blendingMode = blendingMode
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
-        nsView.state = .active
     }
 }

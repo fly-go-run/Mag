@@ -42,6 +42,27 @@ final class ClipboardPanelViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.presentationResetTick, 2)
     }
 
+    func test_notifyPanelDismissed_IncrementsTick() {
+        let viewModel = ClipboardPanelViewModel()
+
+        XCTAssertEqual(viewModel.panelDismissalTick, 0)
+        viewModel.notifyPanelDismissed()
+        XCTAssertEqual(viewModel.panelDismissalTick, 1)
+    }
+
+    func test_selectAndShowPreview_UpdatesSelectionAndPreviewTogether() {
+        let viewModel = ClipboardPanelViewModel()
+        let items = [
+            makeTextItem(text: "first"),
+            makeTextItem(text: "second")
+        ]
+        viewModel.setItems(items)
+
+        XCTAssertTrue(viewModel.selectAndShowPreview(id: items[1].id))
+        XCTAssertEqual(viewModel.selectedItem?.id, items[1].id)
+        XCTAssertEqual(viewModel.previewedItemID, items[1].id)
+    }
+
     func test_activateSearchWithInitialText_EntersSearchAndFocusesField() {
         let viewModel = ClipboardPanelViewModel()
         let items = [
