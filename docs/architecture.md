@@ -1,8 +1,8 @@
-# Magpie 架构说明
+# Mag 架构说明
 
 ## 项目定位
 
-Magpie 是一个 macOS 菜单栏剪贴板历史工具，当前聚焦以下能力：
+Mag 是一个 macOS 菜单栏剪贴板历史工具，当前聚焦以下能力：
 
 - 菜单栏常驻运行，不占用 Dock
 - 通过全局快捷键打开非激活历史面板
@@ -31,22 +31,22 @@ Magpie 是一个 macOS 菜单栏剪贴板历史工具，当前聚焦以下能力
 
 ## 模块划分
 
-- `Magpie/App`：应用生命周期、依赖组装、主流程协调
-- `Magpie/Core/Clipboard`：剪贴板监听、解析、粘贴执行
-- `Magpie/Core/Storage`：SQLite、文件存储、清理策略
-- `Magpie/Core/Panel`：非激活面板、键盘路由、定位逻辑
-- `Magpie/Core/Hotkey`：全局热键注册与切换
-- `Magpie/Core/Settings`：用户设置与开机自启
-- `Magpie/Core/Permissions`：辅助功能权限检查
-- `Magpie/Core/Image`：图片缩略图与预览支持
-- `Magpie/UI`：菜单栏、面板、设置窗口界面
-- `Magpie/Models` 与 `Magpie/Utilities`：共享模型与通用工具
+- `Mag/App`：应用生命周期、依赖组装、主流程协调
+- `Mag/Core/Clipboard`：剪贴板监听、解析、粘贴执行
+- `Mag/Core/Storage`：SQLite、文件存储、清理策略
+- `Mag/Core/Panel`：非激活面板、键盘路由、定位逻辑
+- `Mag/Core/Hotkey`：全局热键注册与切换
+- `Mag/Core/Settings`：用户设置与开机自启
+- `Mag/Core/Permissions`：辅助功能权限检查
+- `Mag/Core/Image`：图片缩略图与预览支持
+- `Mag/UI`：菜单栏、面板、设置窗口界面
+- `Mag/Models` 与 `Mag/Utilities`：共享模型与通用工具
 
 ## 存储模型
 
-- SQLite 数据库位置：`~/Library/Application Support/Magpie/Database/clips.sqlite`
-- 图片原图目录：`~/Library/Application Support/Magpie/Images/originals/`
-- 图片缩略图目录：`~/Library/Application Support/Magpie/Images/thumbnails/`
+- SQLite 数据库位置：`~/Library/Application Support/Mag/Database/clips.sqlite`
+- 图片原图目录：`~/Library/Application Support/Mag/Images/originals/`
+- 图片缩略图目录：`~/Library/Application Support/Mag/Images/thumbnails/`
 
 设计原则：
 
@@ -57,7 +57,7 @@ Magpie 是一个 macOS 菜单栏剪贴板历史工具，当前聚焦以下能力
 
 ### 从 ClipLite 迁移
 
-应用原名 ClipLite。首次启动时 `LegacyMigration` 会把 `~/Library/Application Support/ClipLite/` 整体复制到 `Magpie/`（仅当新目录还没有数据库时），并从旧 UserDefaults 域（`com.example.ClipLite`）复制设置；旧目录保留作为备份，确认无误后可手动删除。
+应用原名 ClipLite。首次启动时 `LegacyMigration` 会把 `~/Library/Application Support/ClipLite/` 整体复制到 `Mag/`（仅当新目录还没有数据库时），并从旧 UserDefaults 域（`com.example.ClipLite`）复制设置；旧目录保留作为备份，确认无误后可手动删除。
 
 ## 权限与运行约束
 

@@ -1,20 +1,20 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-`Magpie/` is the executable target root. Keep new code inside the existing feature-oriented layout:
-- `Magpie/App`: app lifecycle and coordination (`MagpieMain`, `AppDelegate`, `AppCoordinator`).
-- `Magpie/Core`: core services by domain (`Clipboard`, `Storage`, `Panel`, `Hotkey`, `Settings`, `Permissions`, `Image`).
-- `Magpie/UI`: SwiftUI/AppKit presentation (`MenuBar`, `Panel`, `Settings`).
-- `Magpie/Models` and `Magpie/Utilities`: shared data types and helpers.
-- `Magpie/Resources/Info.plist`: app runtime configuration (agent/menu-bar behavior).
+`Mag/` is the executable target root. Keep new code inside the existing feature-oriented layout:
+- `Mag/App`: app lifecycle and coordination (`MagMain`, `AppDelegate`, `AppCoordinator`).
+- `Mag/Core`: core services by domain (`Clipboard`, `Storage`, `Panel`, `Hotkey`, `Settings`, `Permissions`, `Image`).
+- `Mag/UI`: SwiftUI/AppKit presentation (`MenuBar`, `Panel`, `Settings`).
+- `Mag/Models` and `Mag/Utilities`: shared data types and helpers.
+- `Mag/Resources/Info.plist`: app runtime configuration (agent/menu-bar behavior).
 - `Package.swift`: SwiftPM manifest.
-- `dist/`: packaging artifacts (currently includes `Magpie-unsigned.zip`).
+- `dist/`: packaging artifacts (currently includes `Mag-unsigned.zip`).
 
 ## Build, Test, and Development Commands
 - `swift build`: build debug binary.
 - `swift build -c release`: build production configuration.
 - `swift test`: run XCTest suites (currently reports `no tests found` until tests are added).
-- `.build/debug/Magpie`: run the app directly after a debug build.
+- `.build/debug/Mag`: run the app directly after a debug build.
 
 Run build commands before opening a PR to catch compile-time regressions early.
 
@@ -29,7 +29,7 @@ Use Swift defaults reflected in this codebase:
 No SwiftLint/SwiftFormat config is currently committed; keep style consistent with surrounding files.
 
 ## Testing Guidelines
-Create tests under `Tests/MagpieTests/` using XCTest.
+Create tests under `Tests/MagTests/` using XCTest.
 - Test file naming: `<TypeName>Tests.swift`.
 - Test method naming: `test_<Scenario>_<ExpectedResult>()`.
 - Prioritize `ClipboardParser`, `HistoryStore`/`SQLiteManager`, cleanup behavior, and paste fallback paths.
