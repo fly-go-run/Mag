@@ -1,8 +1,8 @@
-# ClipLite 架构说明
+# Magpie 架构说明
 
 ## 项目定位
 
-ClipLite 是一个 macOS 菜单栏剪贴板历史工具，当前聚焦以下能力：
+Magpie 是一个 macOS 菜单栏剪贴板历史工具，当前聚焦以下能力：
 
 - 菜单栏常驻运行，不占用 Dock
 - 通过全局快捷键打开非激活历史面板
@@ -31,28 +31,33 @@ ClipLite 是一个 macOS 菜单栏剪贴板历史工具，当前聚焦以下能�
 
 ## 模块划分
 
-- `ClipLite/App`：应用生命周期、依赖组装、主流程协调
-- `ClipLite/Core/Clipboard`：剪贴板监听、解析、粘贴执行
-- `ClipLite/Core/Storage`：SQLite、文件存储、清理策略
-- `ClipLite/Core/Panel`：非激活面板、键盘路由、定位逻辑
-- `ClipLite/Core/Hotkey`：全局热键注册与切换
-- `ClipLite/Core/Settings`：用户设置与开机自启
-- `ClipLite/Core/Permissions`：辅助功能权限检查
-- `ClipLite/Core/Image`：图片缩略图与预览支持
-- `ClipLite/UI`：菜单栏、面板、设置窗口界面
-- `ClipLite/Models` 与 `ClipLite/Utilities`：共享模型与通用工具
+- `Magpie/App`：应用生命周期、依赖组装、主流程协调
+- `Magpie/Core/Clipboard`：剪贴板监听、解析、粘贴执行
+- `Magpie/Core/Storage`：SQLite、文件存储、清理策略
+- `Magpie/Core/Panel`：非激活面板、键盘路由、定位逻辑
+- `Magpie/Core/Hotkey`：全局热键注册与切换
+- `Magpie/Core/Settings`：用户设置与开机自启
+- `Magpie/Core/Permissions`：辅助功能权限检查
+- `Magpie/Core/Image`：图片缩略图与预览支持
+- `Magpie/UI`：菜单栏、面板、设置窗口界面
+- `Magpie/Models` 与 `Magpie/Utilities`：共享模型与通用工具
 
 ## 存储模型
 
-- SQLite 数据库位置：`~/Library/Application Support/ClipLite/Database/clips.sqlite`
-- 图片原图目录：`~/Library/Application Support/ClipLite/Images/originals/`
-- 图片缩略图目录：`~/Library/Application Support/ClipLite/Images/thumbnails/`
+- SQLite 数据库位置：`~/Library/Application Support/Magpie/Database/clips.sqlite`
+- 图片原图目录：`~/Library/Application Support/Magpie/Images/originals/`
+- 图片缩略图目录：`~/Library/Application Support/Magpie/Images/thumbnails/`
 
 设计原则：
 
 - 元数据放入 SQLite，便于排序、过滤和清理
 - 图片/PDF 二进制文件与 pasteboard archive 单独落盘，避免数据库膨胀
-- 清理逻辑按“最大条数”和“保留天数”共同生效
+- 清理逻辑按“最大条数”和“保留天数”共同生效；固定项（`pinned = 1`）不计入条数上限，清理和“清空历史”都会保留
+- 固定项可起别名（`pin_title`，可被搜索）并手动排序（`pin_order`，升序）；“全部”列表按时间倒序，固定项只在 Pinned 标签页按 `pin_order` 排列
+
+### 从 ClipLite 迁移
+
+应用原名 ClipLite。首次启动时 `LegacyMigration` 会把 `~/Library/Application Support/ClipLite/` 整体复制到 `Magpie/`（仅当新目录还没有数据库时），并从旧 UserDefaults 域（`com.example.ClipLite`）复制设置；旧目录保留作为备份，确认无误后可手动删除。
 
 ## 权限与运行约束
 

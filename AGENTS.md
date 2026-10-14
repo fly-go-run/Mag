@@ -1,20 +1,20 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-`ClipLite/` is the executable target root. Keep new code inside the existing feature-oriented layout:
-- `ClipLite/App`: app lifecycle and coordination (`ClipLiteMain`, `AppDelegate`, `AppCoordinator`).
-- `ClipLite/Core`: core services by domain (`Clipboard`, `Storage`, `Panel`, `Hotkey`, `Settings`, `Permissions`, `Image`).
-- `ClipLite/UI`: SwiftUI/AppKit presentation (`MenuBar`, `Panel`, `Settings`).
-- `ClipLite/Models` and `ClipLite/Utilities`: shared data types and helpers.
-- `ClipLite/Resources/Info.plist`: app runtime configuration (agent/menu-bar behavior).
+`Magpie/` is the executable target root. Keep new code inside the existing feature-oriented layout:
+- `Magpie/App`: app lifecycle and coordination (`MagpieMain`, `AppDelegate`, `AppCoordinator`).
+- `Magpie/Core`: core services by domain (`Clipboard`, `Storage`, `Panel`, `Hotkey`, `Settings`, `Permissions`, `Image`).
+- `Magpie/UI`: SwiftUI/AppKit presentation (`MenuBar`, `Panel`, `Settings`).
+- `Magpie/Models` and `Magpie/Utilities`: shared data types and helpers.
+- `Magpie/Resources/Info.plist`: app runtime configuration (agent/menu-bar behavior).
 - `Package.swift`: SwiftPM manifest.
-- `dist/`: packaging artifacts (currently includes `ClipLite-unsigned.zip`).
+- `dist/`: packaging artifacts (currently includes `Magpie-unsigned.zip`).
 
 ## Build, Test, and Development Commands
 - `swift build`: build debug binary.
 - `swift build -c release`: build production configuration.
 - `swift test`: run XCTest suites (currently reports `no tests found` until tests are added).
-- `.build/debug/ClipLite`: run the app directly after a debug build.
+- `.build/debug/Magpie`: run the app directly after a debug build.
 
 Run build commands before opening a PR to catch compile-time regressions early.
 
@@ -29,7 +29,7 @@ Use Swift defaults reflected in this codebase:
 No SwiftLint/SwiftFormat config is currently committed; keep style consistent with surrounding files.
 
 ## Testing Guidelines
-Create tests under `Tests/ClipLiteTests/` using XCTest.
+Create tests under `Tests/MagpieTests/` using XCTest.
 - Test file naming: `<TypeName>Tests.swift`.
 - Test method naming: `test_<Scenario>_<ExpectedResult>()`.
 - Prioritize `ClipboardParser`, `HistoryStore`/`SQLiteManager`, cleanup behavior, and paste fallback paths.
