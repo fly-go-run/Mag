@@ -2,17 +2,17 @@
 import PackageDescription
 
 let package = Package(
-    name: "ClipLite",
+    name: "Magpie",
     platforms: [
         .macOS(.v13),
     ],
     products: [
-        .executable(name: "ClipLite", targets: ["ClipLite"]),
+        .executable(name: "Magpie", targets: ["Magpie"]),
     ],
     targets: [
         .executableTarget(
-            name: "ClipLite",
-            path: "ClipLite",
+            name: "Magpie",
+            path: "Magpie",
             exclude: [
                 "Resources",
             ],
@@ -21,9 +21,9 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "ClipLiteTests",
-            dependencies: ["ClipLite"],
-            path: "Tests/ClipLiteTests"
+            name: "MagpieTests",
+            dependencies: ["Magpie"],
+            path: "Tests/MagpieTests"
         ),
     ]
 )

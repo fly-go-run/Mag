@@ -1,12 +1,15 @@
-# ClipLite
+# Magpie
 
-ClipLite is a lightweight macOS menu bar clipboard history manager built with Swift, SwiftUI, and AppKit.
+Magpie is a lightweight macOS menu bar clipboard history manager built with Swift, SwiftUI, and AppKit. Like its namesake bird, it collects the small things you copy and hands them back when you need them.
+
+Formerly named ClipLite; on first launch Magpie copies the old ClipLite data and settings over automatically.
 
 ## Highlights
 
 - Runs as a menu bar app with no Dock icon
 - Monitors clipboard history for text, images, PDFs, and copied files
 - Shows a non-activating quick-paste panel via global hotkey
+- Pinned clips live in their own tab, can be named and reordered, and never expire
 - Persists history with SQLite plus file storage for visual assets and pasteboard archives
 - Includes cleanup, thumbnail generation, startup options, and regression tests
 
@@ -26,7 +29,7 @@ swift test
 Run the app after a debug build:
 
 ```bash
-.build/debug/ClipLite
+.build/debug/Magpie
 ```
 
 Create an unsigned app bundle and zip artifact locally:
@@ -41,12 +44,12 @@ Create an unsigned app bundle and zip artifact locally:
 
 ## Project Layout
 
-- `ClipLite/App` — app lifecycle and coordination
-- `ClipLite/Core` — clipboard, storage, panel, settings, permissions, hotkey, image services
-- `ClipLite/UI` — menu bar, panel, and settings UI
-- `ClipLite/Models` — shared models
-- `ClipLite/Utilities` — helpers and supporting utilities
-- `Tests/ClipLiteTests` — XCTest coverage
+- `Magpie/App` — app lifecycle and coordination
+- `Magpie/Core` — clipboard, storage, panel, settings, permissions, hotkey, image services
+- `Magpie/UI` — menu bar, panel, and settings UI
+- `Magpie/Models` — shared models
+- `Magpie/Utilities` — helpers and supporting utilities
+- `Tests/MagpieTests` — XCTest coverage
 - `docs/` — project documentation
 
 ## Notes

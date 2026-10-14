@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#14876D"/>
+      <stop offset="1" stop-color="#0A5644"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7FE0BF"/>
+      <stop offset="1" stop-color="#1D9E75"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FCD58A"/>
+      <stop offset="1" stop-color="#F2B24A"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <g transform="translate(512 516) scale(0.97) translate(-522 -574)">
+  <!-- tail -->
+  <path d="M626 588 L878 798 Q894 822 870 834 L842 846 L586 652 Z" fill="#1F1F1D"/>
+  <path d="M660 632 L858 800 L840 810 L646 652 Z" fill="url(#sheen)" opacity="0.8"/>
+  <!-- body -->
+  <path d="M330 470 C360 400 470 380 560 420 C660 465 720 560 690 640 C660 700 560 720 470 690 C380 660 300 560 330 470 Z" fill="#1F1F1D"/>
+  <!-- belly -->
+  <path d="M352 540 C380 610 450 668 530 680 C600 690 650 668 668 636 C600 650 520 640 460 600 C410 568 372 530 352 540 Z" fill="#F7F5EF"/>
+  <!-- wing -->
+  <path d="M468 452 C560 440 660 500 716 600 C730 628 712 640 690 628 C620 590 540 560 470 520 C440 502 440 458 468 452 Z" fill="url(#sheen)"/>
+  <path d="M470 456 C520 448 566 460 600 478 C560 488 512 492 476 486 C456 480 452 460 470 456 Z" fill="#F7F5EF"/>
+  <!-- card in beak -->
+  <g transform="rotate(-14 240 470)">
+    <rect x="166" y="432" width="164" height="112" rx="18" fill="#000000" opacity="0.18"/>
+    <rect x="160" y="420" width="164" height="112" rx="18" fill="url(#card)"/>
+    <rect x="186" y="452" width="96" height="12" rx="6" fill="#BA7517" opacity="0.55"/>
+    <rect x="186" y="480" width="64" height="12" rx="6" fill="#BA7517" opacity="0.55"/>
+  </g>
+  <!-- head -->
+  <circle cx="400" cy="398" r="96" fill="#1F1F1D"/>
+  <path d="M318 368 L222 420 L322 430 Z" fill="#1F1F1D"/>
+  <circle cx="374" cy="380" r="13" fill="#3A3A37"/>
+  <circle cx="369" cy="375" r="5" fill="#F7F5EF"/>
+  </g>
+</svg>
