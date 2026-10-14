@@ -1,8 +1,8 @@
-# Magpie
+# Mag
 
-Magpie is a lightweight macOS menu bar clipboard history manager built with Swift, SwiftUI, and AppKit. Like its namesake bird, it collects the small things you copy and hands them back when you need them.
+Mag is a lightweight macOS menu bar clipboard history manager built with Swift, SwiftUI, and AppKit. Short for magpie, it collects the small things you copy and hands them back when you need them.
 
-Formerly named ClipLite; on first launch Magpie copies the old ClipLite data and settings over automatically.
+Formerly named ClipLite; on first launch Mag copies the old ClipLite data and settings over automatically.
 
 ## Highlights
 
@@ -29,7 +29,7 @@ swift test
 Run the app after a debug build:
 
 ```bash
-.build/debug/Magpie
+.build/debug/Mag
 ```
 
 Create an unsigned app bundle and zip artifact locally:
@@ -44,12 +44,12 @@ Create an unsigned app bundle and zip artifact locally:
 
 ## Project Layout
 
-- `Magpie/App` — app lifecycle and coordination
-- `Magpie/Core` — clipboard, storage, panel, settings, permissions, hotkey, image services
-- `Magpie/UI` — menu bar, panel, and settings UI
-- `Magpie/Models` — shared models
-- `Magpie/Utilities` — helpers and supporting utilities
-- `Tests/MagpieTests` — XCTest coverage
+- `Mag/App` — app lifecycle and coordination
+- `Mag/Core` — clipboard, storage, panel, settings, permissions, hotkey, image services
+- `Mag/UI` — menu bar, panel, and settings UI
+- `Mag/Models` — shared models
+- `Mag/Utilities` — helpers and supporting utilities
+- `Tests/MagTests` — XCTest coverage
 - `docs/` — project documentation
 
 ## Notes

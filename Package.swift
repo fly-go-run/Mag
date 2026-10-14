@@ -2,17 +2,17 @@
 import PackageDescription
 
 let package = Package(
-    name: "Magpie",
+    name: "Mag",
     platforms: [
         .macOS(.v13),
     ],
     products: [
-        .executable(name: "Magpie", targets: ["Magpie"]),
+        .executable(name: "Mag", targets: ["Mag"]),
     ],
     targets: [
         .executableTarget(
-            name: "Magpie",
-            path: "Magpie",
+            name: "Mag",
+            path: "Mag",
             exclude: [
                 "Resources",
             ],
@@ -21,9 +21,9 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "MagpieTests",
-            dependencies: ["Magpie"],
-            path: "Tests/MagpieTests"
+            name: "MagTests",
+            dependencies: ["Mag"],
+            path: "Tests/MagTests"
         ),
     ]
 )
