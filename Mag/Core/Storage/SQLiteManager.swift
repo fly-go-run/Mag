@@ -74,47 +74,79 @@ final class SQLiteManager {
     }
 
     private func initializeSearchIndex() throws {
+        // The index used to read `clip_history.content` directly while the triggers
+        // index COALESCE(content, text_preview). For image/PDF rows (content NULL) a
+        // 'rebuild' indexed nothing, and the delete trigger later removed tokens that
+        // were never there, corrupting the index and failing every cleanup. Recreate
+        // it on a view that yields exactly what the triggers index.
+        guard try !schemaObjectExists(type: "view", name: "clip_search_source") else {
+            return
+        }
+
+        // One transaction, so a failed rebuild can't leave the view behind with an
+        // empty index that would never be rebuilt.
+        try execute("BEGIN IMMEDIATE;")
+        do {
+            try execute("""
+            DROP TRIGGER IF EXISTS clip_history_search_insert;
+            DROP TRIGGER IF EXISTS clip_history_search_delete;
+            DROP TABLE IF EXISTS clip_search;
+
+            CREATE VIEW clip_search_source AS
+            SELECT rowid, COALESCE(content, text_preview) AS content FROM clip_history;
+            """)
+            try createSearchIndex()
+            try execute("INSERT INTO clip_search(clip_search) VALUES('rebuild');")
+            try execute("COMMIT;")
+        } catch {
+            try? execute("ROLLBACK;")
+            throw error
+        }
+    }
+
+    private func createSearchIndex() throws {
         // Trigram tokenizer gives substring matching that also works for CJK text.
         try execute("""
-        CREATE VIRTUAL TABLE IF NOT EXISTS clip_search USING fts5(
+        CREATE VIRTUAL TABLE clip_search USING fts5(
             content,
-            content='clip_history',
+            content='clip_search_source',
             content_rowid='rowid',
             tokenize='trigram'
         );
 
-        CREATE TRIGGER IF NOT EXISTS clip_history_search_insert
+        CREATE TRIGGER clip_history_search_insert
         AFTER INSERT ON clip_history BEGIN
             INSERT INTO clip_search(rowid, content)
             VALUES (new.rowid, COALESCE(new.content, new.text_preview));
         END;
 
-        CREATE TRIGGER IF NOT EXISTS clip_history_search_delete
+        CREATE TRIGGER clip_history_search_delete
         AFTER DELETE ON clip_history BEGIN
             INSERT INTO clip_search(clip_search, rowid, content)
             VALUES ('delete', old.rowid, COALESCE(old.content, old.text_preview));
         END;
         """)
-
-        if try scalarInt("SELECT COUNT(*) FROM clip_search;") !=
-            scalarInt("SELECT COUNT(*) FROM clip_history;") {
-            try execute("INSERT INTO clip_search(clip_search) VALUES('rebuild');")
-        }
     }
 
-    private func scalarInt(_ sql: String) throws -> Int {
+    private func schemaObjectExists(type: String, name: String) throws -> Bool {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
 
+        let sql = "SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?;"
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
             throw SQLiteError.prepareStatement(lastErrorMessage())
         }
+        bindText(statement, index: 1, value: type)
+        bindText(statement, index: 2, value: name)
 
-        guard sqlite3_step(statement) == SQLITE_ROW else {
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW:
+            return true
+        case SQLITE_DONE:
+            return false
+        default:
             throw SQLiteError.execute(lastErrorMessage())
         }
-
-        return Int(sqlite3_column_int64(statement, 0))
     }
 
     // Column order is load-bearing: `clipItem(from:)` reads by index.
