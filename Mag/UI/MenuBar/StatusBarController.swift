@@ -123,7 +123,13 @@ final class StatusBarController: NSObject {
     private func refreshTooltip() {
         let itemLabel = itemCount == 1 ? "1 item" : "\(itemCount) items"
         let state = isPaused ? " - paused" : ""
-        statusItem.button?.toolTip = "Mag - \(itemLabel) - \(hotkeyDisplayName)\(state)"
+        let tooltip = "Mag - \(itemLabel) - \(hotkeyDisplayName)\(state)"
+        // Reassigning an unchanged toolTip resets AppKit's tooltip tracking,
+        // which can pop the tooltip at the current mouse location anywhere on screen.
+        guard let button = statusItem.button, button.toolTip != tooltip else {
+            return
+        }
+        button.toolTip = tooltip
     }
 
     func flashActivity() {
