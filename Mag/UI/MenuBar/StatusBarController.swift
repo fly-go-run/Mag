@@ -31,7 +31,6 @@ final class StatusBarController: NSObject {
         if let button = statusItem.button {
             button.image = loadStatusBarIcon()
             button.imagePosition = .imageOnly
-            button.toolTip = "Mag"
             button.target = self
             button.action = #selector(handleButtonClick)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -111,25 +110,11 @@ final class StatusBarController: NSObject {
     func updateStatus(itemCount: Int, hotkeyDisplayName: String) {
         self.itemCount = itemCount
         self.hotkeyDisplayName = hotkeyDisplayName
-        refreshTooltip()
     }
 
     func setPaused(_ paused: Bool) {
         isPaused = paused
         statusItem.button?.appearsDisabled = paused
-        refreshTooltip()
-    }
-
-    private func refreshTooltip() {
-        let itemLabel = itemCount == 1 ? "1 item" : "\(itemCount) items"
-        let state = isPaused ? " - paused" : ""
-        let tooltip = "Mag - \(itemLabel) - \(hotkeyDisplayName)\(state)"
-        // Reassigning an unchanged toolTip resets AppKit's tooltip tracking,
-        // which can pop the tooltip at the current mouse location anywhere on screen.
-        guard let button = statusItem.button, button.toolTip != tooltip else {
-            return
-        }
-        button.toolTip = tooltip
     }
 
     func flashActivity() {
