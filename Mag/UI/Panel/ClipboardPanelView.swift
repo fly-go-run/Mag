@@ -2,9 +2,8 @@ import AppKit
 import SwiftUI
 
 struct ClipboardPanelView: View {
-    private static let listWidth: CGFloat = 360
-    private static let panelHeight: CGFloat = 480
-    private static let detailWidth: CGFloat = 380
+    private typealias Metrics = ClipboardPanelMetrics
+
     private static let previewHoverDelayNanoseconds: UInt64 = 120_000_000
     private static let previewKeyboardDelayNanoseconds: UInt64 = 60_000_000
     private static let keyboardScrollAnimationDuration = 0.12
@@ -16,6 +15,7 @@ struct ClipboardPanelView: View {
     @State private var titleDraft = ""
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredItemID: UUID?
+    @State private var hoveredFilter: ClipboardPanelViewModel.ItemFilter?
     @State private var pendingPreviewTask: Task<Void, Never>?
     @State private var pendingPreviewItemID: UUID?
     @State private var previewGeneration: UInt64 = 0
@@ -23,44 +23,38 @@ struct ClipboardPanelView: View {
     @State private var scrollEventMonitor: Any?
     @State private var isListScrolling = false
     @State private var detailContentCache = TextDetailContentCache()
-
-    private var theme: PanelTheme {
-        PanelTheme.resolve(style: viewModel.panelStyle, colorScheme: colorScheme)
-    }
+    @State private var isContentUnderHeader = false
 
     private var detailTransitionEdge: Edge {
         viewModel.panelDetailSide == .leading ? .leading : .trailing
     }
 
-    // The edge the list column is anchored to. The window and the SwiftUI content
-    // change width on different turns of the run loop, so for a frame or two the
-    // content can be wider or narrower than the hosting view. It must stay pinned
-    // to this edge throughout — otherwise NSHostingView centres it and the list
-    // slides sideways while the bubble is clipped at the window edge.
-    private var anchorAlignment: Alignment {
-        viewModel.panelDetailSide == .leading ? .topTrailing : .topLeading
-    }
-
     var body: some View {
         // A clear base that always adopts the hosting view's size, with the real
         // content overlaid: an overlay never changes its base's size, so the root
-        // can't outgrow the window and trigger centring, whatever width the content
-        // currently has.
+        // can't outgrow the window and trigger centring, whatever size the content
+        // currently has. The layout inside pins the list to its anchor edge.
         Color.clear
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: anchorAlignment) {
-                HStack(alignment: .top, spacing: 8) {
-                    if viewModel.panelDetailSide == .leading {
-                        detailColumn
-                    }
-
+            .overlay {
+                PanelContentLayout(
+                    detailSide: viewModel.panelDetailSide,
+                    expandedListHeight: viewModel.panelListHeight,
+                    expandedListTopInset: viewModel.expandedListTopInset
+                ) {
                     panelSurface
+                        .layoutValue(key: PanelContentRole.self, value: .list)
 
-                    if viewModel.panelDetailSide == .trailing {
-                        detailColumn
+                    if let item = viewModel.previewedItem {
+                        detailPane(for: item)
+                            .frame(
+                                width: Metrics.detailWidth,
+                                alignment: viewModel.panelDetailSide == .leading ? .trailing : .leading
+                            )
+                            .transition(.opacity.combined(with: .move(edge: detailTransitionEdge)))
+                            .layoutValue(key: PanelContentRole.self, value: .detail)
                     }
                 }
-                .frame(height: Self.panelHeight, alignment: .top)
             }
         // While the list is live-scrolling, collapse instantly: an animated
         // transition would re-layout the whole panel per frame right as the scroll starts.
@@ -152,19 +146,6 @@ struct ClipboardPanelView: View {
         }
     }
 
-    @ViewBuilder
-    private var detailColumn: some View {
-        if let item = viewModel.previewedItem {
-            detailPane(for: item)
-                .frame(
-                    width: Self.detailWidth,
-                    alignment: viewModel.panelDetailSide == .leading ? .trailing : .leading
-                )
-                .padding(.top, 22)
-                .transition(.opacity.combined(with: .move(edge: detailTransitionEdge)))
-        }
-    }
-
     private var panelSurface: some View {
         ScrollViewReader { scrollProxy in
             VStack(spacing: 0) {
@@ -172,44 +153,11 @@ struct ClipboardPanelView: View {
 
                 filterRow
 
-                Divider()
-                    .overlay(theme.divider)
-
                 if viewModel.items.isEmpty {
                     emptyState
                 } else {
-                    ScrollView(.vertical) {
-                        LazyVStack(spacing: 1) {
-                            ForEach(Array(viewModel.items.enumerated()), id: \.element.id) { index, item in
-                                row(item: item, index: index)
-                                    .id(item.id)
-                            }
-                        }
-                        // A vertical ScrollView does not guarantee that lazily-created
-                        // rows keep the viewport width. A long single-line clip can
-                        // otherwise grow the LazyVStack after it scrolls on-screen,
-                        // shifting the entire list under the panel's clipping mask.
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 5)
-                        .padding(.top, 5)
-                        .padding(.bottom, 10)
-                    }
-                    .frame(maxWidth: .infinity)
-                    // Rows fade into the hint bar instead of being sliced by it.
-                    .mask(
-                        VStack(spacing: 0) {
-                            Color.black
-                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                                .frame(height: 14)
-                        }
-                    )
+                    historyList
                 }
-
-                Divider()
-                    .overlay(theme.divider)
-
-                hintBar
-                    .padding(.vertical, 6)
             }
             .onChange(of: viewModel.keyboardNavigationTick) { _ in
                 handleKeyboardNavigationSelectionChange(scrollProxy: scrollProxy)
@@ -218,21 +166,57 @@ struct ClipboardPanelView: View {
                 handlePresentationReset(scrollProxy: scrollProxy)
             }
         }
-        .frame(width: Self.listWidth, height: Self.panelHeight)
-        .background(PanelSurfaceView(surface: theme.panelSurface))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(theme.panelBorder, lineWidth: 1)
-        )
-        .shadow(color: theme.panelShadow, radius: 10, x: 0, y: 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .panelSurface()
     }
+
+    private var historyList: some View {
+        ScrollView(.vertical) {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(viewModel.items.enumerated()), id: \.element.id) { index, item in
+                    row(item: item, index: index)
+                        .id(item.id)
+                }
+            }
+            // A vertical ScrollView does not guarantee that lazily-created
+            // rows keep the viewport width. A long single-line clip can
+            // otherwise grow the LazyVStack after it scrolls on-screen,
+            // shifting the entire list under the panel's clipping mask.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Metrics.listInset)
+            .padding(.top, Metrics.listTopPadding)
+            .padding(.bottom, Metrics.listBottomPadding)
+            .background(
+                GeometryReader { proxy in
+                    let minY = proxy.frame(in: .named(Self.listCoordinateSpace)).minY
+                    Color.clear
+                        .onAppear { updateHeaderScrollEdge(minY: minY) }
+                        .onChange(of: minY) { updateHeaderScrollEdge(minY: $0) }
+                }
+            )
+        }
+        .coordinateSpace(name: Self.listCoordinateSpace)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(OverlayScrollerStyle())
+    }
+
+    // The header hairline deepens while rows are scrolled under it, the way system
+    // sidebars and sheets behave. Only the boolean is stored so scrolling doesn't
+    // invalidate the panel on every frame.
+    private func updateHeaderScrollEdge(minY: CGFloat) {
+        let underHeader = minY < -0.5
+        if underHeader != isContentUnderHeader {
+            isContentUnderHeader = underHeader
+        }
+    }
+
+    private static let listCoordinateSpace = "historyList"
 
     @ViewBuilder
     private func row(item: ClipItem, index: Int) -> some View {
         let selected = viewModel.selectedItem?.id == item.id
 
-        HStack(spacing: 9) {
+        HStack(spacing: Metrics.iconTextSpacing) {
             leadingView(for: item, selected: selected)
 
             if viewModel.editingTitleItemID == item.id {
@@ -244,16 +228,17 @@ struct ClipboardPanelView: View {
                         actions.commitTitle(item, titleDraft)
                     }
             } else {
-                rowText(for: item, selected: selected)
+                rowText(for: item)
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 6)
 
             // Inside the Pinned tab every row is pinned; the marker would be noise.
             if item.pinned, viewModel.activeFilter != .pinned {
                 Image(systemName: "pin.fill")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(theme.pinAccent)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(selected ? Color.primary.opacity(0.75) : Color.primary.opacity(0.48))
+                    .accessibilityLabel("Pinned")
             }
 
             shortcutLabel(index: index, selected: selected)
@@ -262,11 +247,18 @@ struct ClipboardPanelView: View {
         // padding so the outer row, including its insets, remains exactly as wide
         // as the ScrollView instead of adopting a long clip's ideal text width.
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(.horizontal, Metrics.rowPadding)
+        .frame(height: Metrics.rowHeight)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(rowBackground(selected: selected, hovered: hoveredItemID == item.id))
+            RoundedRectangle(cornerRadius: Metrics.rowCornerRadius, style: .continuous)
+                .fill(selected ? PanelTheme.selectionFill(for: colorScheme) : .clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Metrics.rowCornerRadius, style: .continuous)
+                .strokeBorder(
+                    selected ? PanelTheme.selectionStroke(for: colorScheme) : .clear,
+                    lineWidth: 0.5
+                )
         )
         .contentShape(Rectangle())
         .onTapGesture {
@@ -324,38 +316,62 @@ struct ClipboardPanelView: View {
         }
     }
 
-    private func rowText(for item: ClipItem, selected: Bool) -> some View {
-        let textColor = selected ? theme.rowSelectedText : Color.primary
-
-        return HStack(spacing: 7) {
+    private func rowText(for item: ClipItem) -> some View {
+        HStack(spacing: 6) {
             if let title = item.displayTitle {
-                Text(highlighted(title, weight: .semibold))
+                Text(highlighted(title))
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(textColor)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .fixedSize()
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
             }
 
             Text(highlightedPreview(for: item))
                 .font(.system(size: 13))
-                .foregroundStyle(item.displayTitle == nil ? textColor : textColor.opacity(0.55))
+                .foregroundStyle(item.displayTitle == nil ? .primary : .secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
+
+            if item.displayTitle == nil, let detail = compactRowMetadata(for: item) {
+                Text(detail)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
         }
     }
 
-    private func highlighted(_ source: String, weight: Font.Weight = .semibold) -> AttributedString {
+    private func compactRowMetadata(for item: ClipItem) -> String? {
+        guard item.type.supportsVisualPreview else {
+            return nil
+        }
+        var parts: [String] = []
+        if let fileSize = item.fileSize, fileSize > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file))
+        }
+        if let source = item.sourceApp?.displayName {
+            parts.append(source)
+        }
+        guard !parts.isEmpty else {
+            return nil
+        }
+        return "· " + parts.joined(separator: " · ")
+    }
+
+    private func highlighted(_ source: String) -> AttributedString {
         var attributed = AttributedString(source)
         let keyword = viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else {
             return attributed
         }
 
+        let highlight = PanelTheme.searchHighlight(for: colorScheme)
         var searchStart = attributed.startIndex
         while searchStart < attributed.endIndex,
               let range = attributed[searchStart...].range(of: keyword, options: [.caseInsensitive]) {
-            attributed[range].backgroundColor = theme.searchHighlight
-            attributed[range].font = .system(size: 13, weight: weight)
+            attributed[range].backgroundColor = highlight
             searchStart = range.upperBound
         }
         return attributed
@@ -402,16 +418,6 @@ struct ClipboardPanelView: View {
         }
     }
 
-    private func rowBackground(selected: Bool, hovered: Bool) -> Color {
-        if selected {
-            return theme.rowSelectedFill
-        }
-        if hovered {
-            return theme.rowHoverFill
-        }
-        return .clear
-    }
-
     // The leading glyph describes the content, not where it came from: the image
     // itself, a colour value's swatch, or a monochrome kind symbol. Source app
     // icons are opt-in (shown in full colour, like Maccy) and otherwise live in
@@ -424,33 +430,39 @@ struct ClipboardPanelView: View {
                     .resizable()
                     .interpolation(.high)
                     .scaledToFill()
-                    .frame(width: 24, height: 24)
-                    .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                    .frame(width: 18, height: 18)
+                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                            .stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
+                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            .strokeBorder(
+                                colorScheme == .dark
+                                    ? Color.white.opacity(0.20)
+                                    : Color.black.opacity(0.12),
+                                lineWidth: 0.5
+                            )
                     )
             } else if item.type == .text, let swatch = TextDetailContent.parsedSwatch(from: item.textPreview) {
                 Circle()
                     .fill(Color(red: swatch.red, green: swatch.green, blue: swatch.blue))
-                    .frame(width: 11, height: 11)
+                    .frame(width: 12, height: 12)
                     .overlay(
                         Circle()
-                            .stroke(Color.primary.opacity(0.18), lineWidth: 0.5)
+                            .strokeBorder(Color.primary.opacity(0.22), lineWidth: 0.5)
                     )
             } else if viewModel.showSourceAppIcons,
                       let icon = AppIconCache.icon(forBundleIdentifier: item.sourceApp?.bundleIdentifier) {
                 Image(nsImage: icon)
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: 16, height: 16)
+                    .frame(width: 18, height: 18)
             } else {
                 Image(systemName: symbolName(for: item))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(selected ? theme.rowSelectedText.opacity(0.7) : Color.secondary)
+                    .font(.system(size: 13.5))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(selected ? Color.primary.opacity(0.88) : Color.secondary)
             }
         }
-        .frame(width: 24, height: 24)
+        .frame(width: Metrics.iconColumnWidth, height: Metrics.iconColumnWidth)
     }
 
     private func symbolName(for item: ClipItem) -> String {
@@ -487,21 +499,22 @@ struct ClipboardPanelView: View {
     private func shortcutLabel(index: Int, selected: Bool) -> some View {
         if index < 9 {
             Text("⌘\(index + 1)")
-                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .font(.system(size: 11, weight: selected ? .medium : .regular))
                 .monospacedDigit()
-                .foregroundStyle(selected ? theme.rowSelectedText.opacity(0.7) : Color.secondary.opacity(0.6))
+                .foregroundStyle(selected ? Color.primary.opacity(0.82) : Color.primary.opacity(0.45))
         }
     }
 
     private var searchHeader: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Metrics.iconTextSpacing) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(isSearchFieldFocused ? theme.accent : Color.secondary)
+                .font(.system(size: 15))
+                .foregroundStyle(.secondary)
+                .frame(width: Metrics.iconColumnWidth)
 
-            TextField("Search clipboard history", text: searchTextBinding)
+            TextField("Search Clipboard", text: searchTextBinding)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(.system(size: 17))
                 .focused($isSearchFieldFocused)
                 .onSubmit {
                     actions.confirmSelection()
@@ -512,16 +525,16 @@ struct ClipboardPanelView: View {
                     viewModel.updateSearchText("")
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Color.secondary.opacity(0.7))
+                        .font(.system(size: 13))
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
                 .help("Clear search")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
+        .padding(.horizontal, Metrics.contentInset)
+        .frame(height: Metrics.searchRowHeight)
         .contentShape(Rectangle())
         .onTapGesture {
             DispatchQueue.main.async {
@@ -530,126 +543,106 @@ struct ClipboardPanelView: View {
         }
     }
 
+    // Full-width glass pill tabs aligned with the panel's content inset, so the
+    // header stays balanced left-to-right and matches the soft glass geometry.
     private var filterRow: some View {
         HStack(spacing: 2) {
             ForEach(ClipboardPanelViewModel.ItemFilter.allCases, id: \.self) { filter in
-                filterButton(filter)
-            }
+                let isSelected = viewModel.activeFilter == filter
+                let isHovered = hoveredFilter == filter
 
-            Spacer()
-        }
-        .padding(.horizontal, 9)
-        .padding(.bottom, 8)
-    }
-
-    private struct Hint: Hashable {
-        let key: String
-        let label: String
-    }
-
-    private var hintBar: some View {
-        HStack(spacing: 14) {
-            ForEach(hints, id: \.self) { hint in
-                HStack(spacing: 4) {
-                    Text(hint.key)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color.primary.opacity(0.65))
-                    Text(hint.label)
-                        .font(.system(size: 10))
-                        .foregroundStyle(Color.secondary)
+                Button {
+                    _ = viewModel.setFilter(filter)
+                } label: {
+                    Text(filter.title)
+                        .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(
+                                    isSelected
+                                        ? PanelTheme.filterSelectionFill(for: colorScheme)
+                                        : (isHovered ? PanelTheme.filterHoverFill(for: colorScheme) : .clear)
+                                )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? PanelTheme.filterSelectionStroke(for: colorScheme) : .clear,
+                                    lineWidth: 0.5
+                                )
+                        )
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    hoveredFilter = hovering ? filter : (hoveredFilter == filter ? nil : hoveredFilter)
+                }
+                .accessibilityLabel(filter.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .lineLimit(1)
-        .frame(maxWidth: .infinity, alignment: .center)
-        .transaction { $0.animation = nil }
-    }
-
-    // Three or four hints for the current context, never a full manual.
-    private var hints: [Hint] {
-        if viewModel.isEditingTitle {
-            return [Hint(key: "↩", label: "Save"), Hint(key: "esc", label: "Cancel")]
-        }
-        if viewModel.isSearchFieldFocused {
-            return [Hint(key: "↩", label: "Paste"), Hint(key: "⌘1–9", label: "Quick paste"), Hint(key: "esc", label: "Clear")]
-        }
-        if viewModel.previewedItemID != nil {
-            return [Hint(key: "space", label: "Close preview"), Hint(key: "↩", label: "Paste"), Hint(key: "esc", label: "Close")]
-        }
-        if viewModel.activeFilter == .pinned {
-            return [Hint(key: "↩", label: "Paste"), Hint(key: "⌘R", label: "Rename"), Hint(key: "⌥⌘↑↓", label: "Reorder")]
-        }
-        return [
-            Hint(key: "↩", label: "Paste"),
-            Hint(key: "⇧↩", label: "Plain text"),
-            Hint(key: "⌘P", label: "Pin"),
-            Hint(key: "tab", label: "Filter"),
-        ]
-    }
-
-    @ViewBuilder
-    private func filterButton(_ filter: ClipboardPanelViewModel.ItemFilter) -> some View {
-        let isActive = viewModel.activeFilter == filter
-
-        HStack(spacing: 4) {
-            Text(filter.title)
-                .font(.system(size: 11, weight: isActive ? .semibold : .regular))
-                .foregroundStyle(isActive ? theme.accent : Color.secondary)
-
-            if filter == .pinned, viewModel.pinnedItemCount > 0 {
-                Text("\(viewModel.pinnedItemCount)")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(theme.pinAccent)
-            }
-        }
-        .lineLimit(1)
-        .fixedSize()
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .padding(2)
         .background(
-            Capsule(style: .continuous)
-                .fill(isActive ? theme.accent.opacity(0.13) : Color.clear)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(PanelTheme.filterTrackFill(for: colorScheme))
         )
-        .contentShape(Capsule(style: .continuous))
-        .onTapGesture {
-            viewModel.setFilter(filter)
+        .padding(.horizontal, Metrics.contentInset)
+        .padding(.bottom, 8)
+        .frame(height: Metrics.filterRowHeight, alignment: .top)
+        .overlay(alignment: .bottom) {
+            hairline(elevated: isContentUnderHeader && !viewModel.items.isEmpty)
         }
+    }
+
+    private func hairline(elevated: Bool) -> some View {
+        Rectangle()
+            .fill(elevated ? Color(nsColor: .separatorColor) : PanelTheme.restingHairline(for: colorScheme))
+            .frame(height: 0.5)
+            .allowsHitTesting(false)
     }
 
     private var emptyState: some View {
         let searching = !viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let message = emptyStateMessage(searching: searching)
 
-        return VStack(spacing: 8) {
+        return VStack(spacing: 6) {
             Image(systemName: message.symbol)
-                .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(message.symbol == "pin" ? theme.pinAccent : Color.secondary.opacity(0.7))
-                .padding(.bottom, 2)
+                .font(.system(size: 26))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(.tertiary)
+                .padding(.bottom, 4)
             Text(message.title)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(.secondary)
             Text(message.body)
-            .font(.system(size: 11))
-            .foregroundStyle(Color.secondary)
-            .multilineTextAlignment(.center)
-            .lineLimit(2)
-            .padding(.horizontal, 24)
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
+        .padding(.horizontal, Metrics.contentInset)
+        // Centred in the space below the header; nudged up slightly so it sits at
+        // the optical centre rather than looking like it is sliding off the bottom.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.bottom, 12)
     }
 
     private func emptyStateMessage(searching: Bool) -> (symbol: String, title: String, body: String) {
         if searching {
-            return ("magnifyingglass", "No results", "Nothing in history matches \"\(viewModel.searchText)\".")
+            return ("magnifyingglass", "No Results", "Nothing matches “\(viewModel.searchText)”.")
         }
         switch viewModel.activeFilter {
         case .all:
-            return ("doc.on.clipboard", "Nothing copied yet", "Copy some text or an image, then press \(viewModel.hotkeyDisplayName).")
+            return ("doc.on.clipboard", "No Clips Yet", "Copy text or an image, then press \(viewModel.hotkeyDisplayName).")
         case .pinned:
-            return ("pin", "Nothing pinned yet", "Press ⌘P on a clip you reuse. Pinned clips stay here and never expire.")
-        case .text, .image:
-            return ("line.3.horizontal.decrease", "Nothing of this type", "Try another filter or copy something new.")
+            return ("pin", "No Pinned Clips", "Press ⌘P on a clip to keep it here.")
+        case .text:
+            return ("text.alignleft", "No Text Clips", "Try another filter.")
+        case .image:
+            return ("photo", "No Images", "Try another filter.")
         }
     }
 
@@ -671,27 +664,22 @@ struct ClipboardPanelView: View {
         }
 
         return bubbleContainer {
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 8) {
                 if let title = item.displayTitle {
-                    Label(title, systemImage: "pin.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(theme.pinAccent)
-                        .labelStyle(.titleAndIcon)
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
                 }
 
                 if let swatchColor {
-                    HStack(spacing: 8) {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(swatchColor)
-                            .frame(width: 44, height: 26)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .stroke(adaptive(Color.white.opacity(0.25), Color.black.opacity(0.18)), lineWidth: 1)
-                            )
-                        Text("Color")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(adaptive(Color.white.opacity(0.6), Color.black.opacity(0.5)))
-                    }
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(swatchColor)
+                        .frame(width: 44, height: 26)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5)
+                        )
                 }
 
                 if content.isLong {
@@ -711,12 +699,7 @@ struct ClipboardPanelView: View {
                     )
                 }
 
-                HStack(spacing: 5) {
-                    metaLeadingIcon(for: item)
-                    Text(detailSubtitle(for: item, content: content))
-                        .font(.system(size: 11))
-                }
-                .foregroundStyle(Color.secondary)
+                metadataLine(for: item, text: detailSubtitle(for: item, content: content))
             }
         }
     }
@@ -728,8 +711,7 @@ struct ClipboardPanelView: View {
                 Link(destination: linkURL) {
                     Text(content)
                         .font(.system(size: 13))
-                        .underline()
-                        .foregroundStyle(theme.accent)
+                        .foregroundStyle(Color(nsColor: .linkColor))
                         .multilineTextAlignment(.leading)
                 }
             } else {
@@ -737,7 +719,7 @@ struct ClipboardPanelView: View {
                     .font(usesMonospacedFont
                         ? .system(size: 12, design: .monospaced)
                         : .system(size: 13))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(.primary)
                     .multilineTextAlignment(.leading)
                     .textSelection(.enabled)
                     .lineSpacing(2)
@@ -754,15 +736,12 @@ struct ClipboardPanelView: View {
         return bubbleContainer(contentWidth: previewSize.width) {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.primary.opacity(0.05))
-
                     if let image = previewImage {
                         Image(nsImage: image)
                             .resizable()
                             .interpolation(.high)
                             .scaledToFit()
-                            .padding(5)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     } else {
                         ProgressView()
                             .controlSize(.small)
@@ -770,28 +749,29 @@ struct ClipboardPanelView: View {
                 }
                 .frame(width: previewSize.width, height: previewSize.height)
 
-                HStack(spacing: 5) {
-                    metaLeadingIcon(for: item)
-                    Text(imageSubtitle(for: item))
-                        .font(.system(size: 11))
-                }
-                .foregroundStyle(Color.secondary)
+                metadataLine(for: item, text: imageSubtitle(for: item))
             }
         }
     }
 
     // The bubble is where the source app is shown in colour, next to its name.
-    @ViewBuilder
-    private func metaLeadingIcon(for item: ClipItem) -> some View {
-        if let icon = AppIconCache.icon(forBundleIdentifier: item.sourceApp?.bundleIdentifier) {
-            Image(nsImage: icon)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 14, height: 14)
-        } else {
-            Image(systemName: symbolName(for: item.type))
-                .font(.system(size: 10, weight: .medium))
+    private func metadataLine(for item: ClipItem, text: String) -> some View {
+        HStack(spacing: 5) {
+            if let icon = AppIconCache.icon(forBundleIdentifier: item.sourceApp?.bundleIdentifier) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 14, height: 14)
+            } else {
+                Image(systemName: symbolName(for: item.type))
+                    .font(.system(size: 10))
+            }
+            Text(text)
+                .font(.system(size: 11))
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
+        .foregroundStyle(.secondary)
     }
 
     private func imageSubtitle(for item: ClipItem) -> String {
@@ -814,18 +794,14 @@ struct ClipboardPanelView: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         content()
-            .padding(.horizontal, 14)
+            .padding(.horizontal, Self.bubblePadding)
             .padding(.vertical, 12)
-            .frame(width: contentWidth.map { $0 + 28 }, alignment: .leading)
-            .frame(maxWidth: contentWidth == nil ? Self.detailWidth - 12 : nil, alignment: .leading)
-            .background(PanelSurfaceView(surface: theme.bubbleSurface))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(theme.bubbleBorder, lineWidth: 1)
-            )
-            .shadow(color: theme.bubbleShadow, radius: 14, x: 0, y: 5)
+            .frame(width: contentWidth.map { $0 + Self.bubblePadding * 2 }, alignment: .leading)
+            .frame(maxWidth: contentWidth == nil ? Metrics.detailWidth - 12 : nil, alignment: .leading)
+            .panelSurface()
     }
+
+    private static let bubblePadding: CGFloat = 14
 
     private func detailSubtitle(for item: ClipItem, content: TextDetailContent) -> String {
         var parts = [typeLabel(for: item.type)]
@@ -892,7 +868,7 @@ struct ClipboardPanelView: View {
     }
 
     private var maxImagePreviewWidth: CGFloat {
-        Self.detailWidth - 12 - 28
+        Metrics.detailWidth - 12 - Self.bubblePadding * 2
     }
 
     private var maxImagePreviewHeight: CGFloat {
@@ -909,10 +885,6 @@ struct ClipboardPanelView: View {
                 viewModel.updateSearchText(value)
             }
         )
-    }
-
-    private func adaptive(_ dark: Color, _ light: Color) -> Color {
-        colorScheme == .dark ? dark : light
     }
 
     private func handlePointerActive(at point: CGPoint, itemID: UUID) {
@@ -1104,16 +1076,5 @@ struct ClipboardPanelView: View {
         DispatchQueue.main.async {
             scrollProxy.scrollTo(firstItemID, anchor: .top)
         }
-    }
-}
-
-private struct BubblePointer: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        path.closeSubpath()
-        return path
     }
 }

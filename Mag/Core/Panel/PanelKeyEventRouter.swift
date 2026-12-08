@@ -167,7 +167,13 @@ final class PanelKeyEventRouter {
         guard Self.textNavigationKeyCodes.contains(Int(event.keyCode)) else {
             return false
         }
-        return event.window?.firstResponder is NSTextView
+        guard let textView = event.window?.firstResponder as? NSTextView else {
+            return false
+        }
+        // Single-line search/rename TextFields use the window's field editor
+        // (an NSTextView with `isFieldEditor == true`). Keep arrow and page keys
+        // driving the list instead of being swallowed by the search input.
+        return !textView.isFieldEditor
     }
 
     private func handleConfirm(event: NSEvent) -> Bool {

@@ -27,7 +27,7 @@ final class PasteFeedbackController {
         panel.level = .statusBar
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = false
+        panel.hasShadow = true
         panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = actionTitle == nil
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
@@ -47,6 +47,10 @@ final class PasteFeedbackController {
         self.panel?.orderOut(nil)
         self.panel = panel
         panel.orderFrontRegardless()
+        // The shadow is taken from the drawn shape, which SwiftUI paints a turn later.
+        DispatchQueue.main.async { [weak panel] in
+            panel?.invalidateShadow()
+        }
 
         dismissTask = Task { @MainActor [weak self] in
             do {
@@ -91,62 +95,27 @@ private struct PasteFeedbackView: View {
     let actionTitle: String?
     let action: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "doc.on.clipboard.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.blue)
+            Image(systemName: "doc.on.clipboard")
+                .font(.system(size: 15))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(.secondary)
 
             Text(message)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 13))
                 .lineLimit(2)
-                .foregroundStyle(primaryTextColor)
+                .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if let actionTitle {
                 Button(actionTitle, action: action)
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Color.blue)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color.blue.opacity(colorScheme == .dark ? 0.18 : 0.12))
-                    )
+                    .controlSize(.small)
             }
         }
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(backgroundColor)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .stroke(borderColor, lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.16), radius: 12, x: 0, y: 6)
-        .padding(2)
-    }
-
-    private var backgroundColor: Color {
-        colorScheme == .dark
-            ? Color(red: 0.12, green: 0.13, blue: 0.15).opacity(0.96)
-            : Color.white.opacity(0.97)
-    }
-
-    private var borderColor: Color {
-        colorScheme == .dark
-            ? Color.white.opacity(0.14)
-            : Color.black.opacity(0.12)
-    }
-
-    private var primaryTextColor: Color {
-        colorScheme == .dark
-            ? Color.white.opacity(0.92)
-            : Color.black.opacity(0.82)
+        // Same surface as the clipboard panel; the window draws the shadow.
+        .panelSurface()
     }
 }

@@ -10,9 +10,9 @@ import XCTest
 // bubble at the window edge.
 @MainActor
 final class ClipboardPanelLayoutTests: XCTestCase {
-    private static let listWidth: CGFloat = 360
-    private static let expandedWidth: CGFloat = 748
-    private static let height: CGFloat = 480
+    private static let listWidth: CGFloat = ClipboardPanelMetrics.listWidth
+    private static let expandedWidth: CGFloat = ClipboardPanelMetrics.expandedWidth
+    private static let height: CGFloat = ClipboardPanelMetrics.maximumHeight
 
     func test_previewOpenInCollapsedWindow_KeepsListPinnedToLeadingEdge() {
         let (viewModel, items, hosting, window) = makePanel()

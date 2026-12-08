@@ -4,7 +4,6 @@ struct AppSettings: Codable, Equatable {
     var launchAtLogin: Bool
     var hotkeyPreset: HotkeyPreset
     var themeMode: ThemeMode
-    var panelStyle: PanelStyle
     var showSourceAppIcons: Bool
     var maxItemCount: Int
     var maxRetentionDays: Int
@@ -22,7 +21,6 @@ struct AppSettings: Codable, Equatable {
         launchAtLogin: false,
         hotkeyPreset: .commandSemicolon,
         themeMode: .followSystem,
-        panelStyle: .glass,
         showSourceAppIcons: false,
         maxItemCount: 300,
         maxRetentionDays: 30,
@@ -33,11 +31,13 @@ struct AppSettings: Codable, Equatable {
         customHotkey: nil
     )
 
+    // Settings written by older builds may still carry a "panelStyle" key from
+    // when the panel had paper and solid variants. It is deliberately not listed
+    // here, so the decoder ignores it whatever its value.
     enum CodingKeys: String, CodingKey {
         case launchAtLogin
         case hotkeyPreset
         case themeMode
-        case panelStyle
         case showSourceAppIcons
         case maxItemCount
         case maxRetentionDays
@@ -52,7 +52,6 @@ struct AppSettings: Codable, Equatable {
         launchAtLogin: Bool,
         hotkeyPreset: HotkeyPreset,
         themeMode: ThemeMode,
-        panelStyle: PanelStyle = .glass,
         showSourceAppIcons: Bool = false,
         maxItemCount: Int,
         maxRetentionDays: Int,
@@ -65,7 +64,6 @@ struct AppSettings: Codable, Equatable {
         self.launchAtLogin = launchAtLogin
         self.hotkeyPreset = hotkeyPreset
         self.themeMode = themeMode
-        self.panelStyle = panelStyle
         self.showSourceAppIcons = showSourceAppIcons
         self.maxItemCount = maxItemCount
         self.maxRetentionDays = maxRetentionDays
@@ -81,7 +79,6 @@ struct AppSettings: Codable, Equatable {
         launchAtLogin = try container.decode(Bool.self, forKey: .launchAtLogin)
         hotkeyPreset = try container.decodeIfPresent(HotkeyPreset.self, forKey: .hotkeyPreset) ?? .commandSemicolon
         themeMode = try container.decode(ThemeMode.self, forKey: .themeMode)
-        panelStyle = try container.decodeIfPresent(PanelStyle.self, forKey: .panelStyle) ?? .glass
         showSourceAppIcons = try container.decodeIfPresent(Bool.self, forKey: .showSourceAppIcons) ?? false
         maxItemCount = try container.decode(Int.self, forKey: .maxItemCount)
         maxRetentionDays = try container.decode(Int.self, forKey: .maxRetentionDays)

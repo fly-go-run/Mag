@@ -207,6 +207,108 @@ final class PanelPlacementEngineTests: XCTestCase {
         XCTAssertEqual(expansion?.frame.width ?? 0, 500, accuracy: 0.000_001)
     }
 
+    func test_expand_ShortListBelowAnchor_GrowsDownAndKeepsListInPlace() {
+        let usable = CGRect(x: 8, y: 8, width: 1_424, height: 884)
+        let collapsed = CGRect(x: 200, y: 500, width: 360, height: 200)
+
+        let expansion = PanelPlacementEngine.expand(
+            collapsedFrame: collapsed,
+            preferredSide: .trailing,
+            expandedWidth: 748,
+            minimumHeight: 480,
+            growsDownward: true,
+            usableFrame: usable
+        )
+
+        XCTAssertEqual(expansion?.frame, CGRect(x: 200, y: 220, width: 748, height: 480))
+        XCTAssertEqual(expansion?.listTopInset, 0)
+    }
+
+    func test_expand_ShortListAboveAnchor_GrowsUpAndKeepsListInPlace() {
+        let usable = CGRect(x: 8, y: 8, width: 1_424, height: 884)
+        let collapsed = CGRect(x: 200, y: 100, width: 360, height: 200)
+
+        let expansion = PanelPlacementEngine.expand(
+            collapsedFrame: collapsed,
+            preferredSide: .trailing,
+            expandedWidth: 748,
+            minimumHeight: 480,
+            growsDownward: false,
+            usableFrame: usable
+        )
+
+        XCTAssertEqual(expansion?.frame, CGRect(x: 200, y: 100, width: 748, height: 480))
+        XCTAssertEqual(expansion?.listTopInset, 280)
+    }
+
+    func test_expand_ShortListNearBottomEdge_ShiftsUpWithoutMovingList() {
+        let usable = CGRect(x: 8, y: 8, width: 1_424, height: 884)
+        let collapsed = CGRect(x: 200, y: 108, width: 360, height: 200)
+
+        let expansion = PanelPlacementEngine.expand(
+            collapsedFrame: collapsed,
+            preferredSide: .trailing,
+            expandedWidth: 748,
+            minimumHeight: 480,
+            growsDownward: true,
+            usableFrame: usable
+        )
+
+        // Only 100pt free below the list, so the remaining 180pt go above it.
+        XCTAssertEqual(expansion?.frame, CGRect(x: 200, y: 8, width: 748, height: 480))
+        XCTAssertEqual(expansion?.listTopInset, 180)
+        XCTAssertTrue(contains(usable, expansion?.frame ?? .null))
+        let listFrame = CGRect(
+            x: collapsed.minX,
+            y: (expansion?.frame.maxY ?? 0) - (expansion?.listTopInset ?? 0) - collapsed.height,
+            width: collapsed.width,
+            height: collapsed.height
+        )
+        XCTAssertEqual(listFrame, collapsed)
+    }
+
+    func test_expand_ScreenShorterThanMinimumHeight_NeverExceedsUsableFrame() {
+        let usable = CGRect(x: 8, y: 8, width: 1_424, height: 300)
+        let collapsed = CGRect(x: 200, y: 50, width: 360, height: 200)
+
+        let expansion = PanelPlacementEngine.expand(
+            collapsedFrame: collapsed,
+            preferredSide: .trailing,
+            expandedWidth: 748,
+            minimumHeight: 480,
+            usableFrame: usable
+        )
+
+        XCTAssertEqual(expansion?.frame.height, 300)
+        XCTAssertTrue(contains(usable, expansion?.frame ?? .null))
+        XCTAssertEqual(expansion?.listTopInset, 58)
+    }
+
+    func test_place_FittedHeights_StayOnScreenInEveryCorner() {
+        let screen = screen(x: 0, y: 0, width: 1_440, height: 900)
+        let corners = [
+            CGPoint(x: 20, y: 880),
+            CGPoint(x: 1_420, y: 880),
+            CGPoint(x: 20, y: 20),
+            CGPoint(x: 1_420, y: 20),
+        ]
+        let expected: [PanelPlacementEngine.Quadrant] = [.belowRight, .belowLeft, .aboveRight, .aboveLeft]
+
+        for height in [CGFloat(200), 340, 480] {
+            for (corner, quadrant) in zip(corners, expected) {
+                let placement = PanelPlacementEngine.place(
+                    panelSize: CGSize(width: 360, height: height),
+                    anchor: .point(corner),
+                    screens: [screen]
+                )
+
+                XCTAssertEqual(placement?.quadrant, quadrant, "height \(height) at \(corner)")
+                XCTAssertEqual(placement?.frame.height, height)
+                XCTAssertTrue(contains(screen.visibleFrame.insetBy(dx: 8, dy: 8), placement?.frame ?? .null))
+            }
+        }
+    }
+
     func test_place_InvalidInputs_ReturnNil() {
         XCTAssertNil(
             PanelPlacementEngine.place(
