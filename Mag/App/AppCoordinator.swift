@@ -112,7 +112,6 @@ final class AppCoordinator {
 
         statusBarController = StatusBarController(delegate: self)
         updateHotkeyPresentation()
-        viewModel.updatePanelStyle(settingsManager.settings.panelStyle)
         viewModel.updateShowSourceAppIcons(settingsManager.settings.showSourceAppIcons)
         updateStatusBarMetadata()
 
@@ -137,7 +136,7 @@ final class AppCoordinator {
     }
 
     /// Debug-only launch flags for visual testing against an isolated HOME:
-    /// `--panel-style glass|paper|solid`, `--theme light|dark|followSystem`,
+    /// `--theme light|dark|followSystem`,
     /// `--show-panel-on-launch`, `--debug-filter`. Returns true when the welcome flow should be skipped.
     private func applyDevelopmentLaunchOverrides() -> Bool {
         #if DEBUG
@@ -150,9 +149,6 @@ final class AppCoordinator {
             return arguments[index + 1]
         }
 
-        if let style = value(after: "--panel-style").flatMap(PanelStyle.init(rawValue:)) {
-            settingsManager.update { $0.panelStyle = style }
-        }
         if let mode = value(after: "--theme").flatMap(ThemeMode.init(rawValue:)) {
             settingsManager.update { $0.themeMode = mode }
         }
@@ -313,7 +309,6 @@ final class AppCoordinator {
                     self.applyHotkey(currentSettings.resolvedHotkey)
                 }
                 self.applyTheme(currentSettings.themeMode)
-                self.viewModel.updatePanelStyle(currentSettings.panelStyle)
                 self.viewModel.updateShowSourceAppIcons(currentSettings.showSourceAppIcons)
                 self.refreshItemsFromStore()
                 self.updateHotkeyPresentation()

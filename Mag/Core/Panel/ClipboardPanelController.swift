@@ -5,10 +5,11 @@ import SwiftUI
 
 @MainActor
 final class ClipboardPanelController: NSObject {
-    private static let listWidth: CGFloat = 360
-    private static let expandedPanelWidth: CGFloat = 748
-    private static let panelHeight: CGFloat = 480
+    private static let listWidth = ClipboardPanelMetrics.listWidth
+    private static let expandedPanelWidth = ClipboardPanelMetrics.expandedWidth
     private static let screenPadding: CGFloat = 8
+    // The bubble's fade/slide runs 0.1s; the shadow is re-taken once it settles.
+    private static let shadowSettleDelay: TimeInterval = 0.16
 
     var onDidHide: (() -> Void)?
 
@@ -54,14 +55,17 @@ final class ClipboardPanelController: NSObject {
         let screens = NSScreen.screens.map {
             PanelPlacementEngine.Screen(frame: $0.frame, visibleFrame: $0.visibleFrame)
         }
+        // Sized once per presentation from the whole history, not the current
+        // filter or search, so typing and switching tabs never make it jump.
+        let panelHeight = ClipboardPanelMetrics.fittedHeight(itemCount: viewModel.totalItemCount)
         let placement = PanelPlacementEngine.place(
-            panelSize: CGSize(width: Self.listWidth, height: Self.panelHeight),
+            panelSize: CGSize(width: Self.listWidth, height: panelHeight),
             anchor: .point(anchorPoint),
             screens: screens
         )
         let collapsedFrame = placement?.frame ?? topCenteredFrame(
             width: Self.listWidth,
-            height: Self.panelHeight
+            height: panelHeight
         )
         let preferredDetailSide: PanelPlacementEngine.DetailSide
         switch placement?.quadrant {
@@ -69,6 +73,15 @@ final class ClipboardPanelController: NSObject {
             preferredDetailSide = .leading
         default:
             preferredDetailSide = .trailing
+        }
+        // A list hanging below the pointer makes room for a tall preview further
+        // down; one sitting above it grows upward, away from what the user is doing.
+        let growsDownward: Bool
+        switch placement?.quadrant {
+        case .aboveLeft, .aboveRight:
+            growsDownward = false
+        default:
+            growsDownward = true
         }
 
         let visibleFrame = placement.flatMap { placement in
@@ -79,6 +92,8 @@ final class ClipboardPanelController: NSObject {
             collapsedFrame: collapsedFrame,
             preferredSide: preferredDetailSide,
             expandedWidth: Self.expandedPanelWidth,
+            minimumHeight: ClipboardPanelMetrics.expandedMinimumHeight,
+            growsDownward: growsDownward,
             usableFrame: usableFrame
         )
         let expandedFrame = expansion?.frame ?? collapsedFrame
@@ -87,6 +102,10 @@ final class ClipboardPanelController: NSObject {
         self.collapsedFrame = PanelPlacementEngine.clamp(collapsedFrame, within: usableFrame)
         self.expandedFrame = expandedFrame
         viewModel.updatePanelDetailSide(detailSide)
+        viewModel.updatePanelGeometry(
+            listHeight: self.collapsedFrame?.height ?? panelHeight,
+            expandedListTopInset: expansion?.listTopInset ?? 0
+        )
 
         applyPanelFrame(
             viewModel.previewedItemID == nil ? self.collapsedFrame : self.expandedFrame,
@@ -96,6 +115,7 @@ final class ClipboardPanelController: NSObject {
         if makeKey {
             panel.makeKeyAndOrderFront(nil)
         }
+        scheduleShadowInvalidation()
     }
 
     func hide() {
@@ -114,7 +134,7 @@ final class ClipboardPanelController: NSObject {
         }
 
         let panel = ClipboardPanel(
-            contentRect: topCenteredFrame(width: Self.listWidth, height: Self.panelHeight)
+            contentRect: topCenteredFrame(width: Self.listWidth, height: ClipboardPanelMetrics.maximumHeight)
         )
         panel.delegate = self
 
@@ -147,6 +167,9 @@ final class ClipboardPanelController: NSObject {
             isExpanded ? expandedFrame : collapsedFrame,
             display: false
         )
+        // The bubble appears or disappears with a short transition, after the
+        // frame change; the shadow must follow the final shape, not the first frame.
+        scheduleShadowInvalidation()
     }
 
     private func applyPanelFrame(_ frame: CGRect?, display: Bool) {
@@ -160,6 +183,19 @@ final class ClipboardPanelController: NSObject {
         // draw. Do not animate: AppKit's frame animation keeps the origin and
         // grows to the right, which is exactly the off-screen failure mode.
         panel.setFrame(frame, display: display, animate: false)
+        panel.invalidateShadow()
+    }
+
+    /// The system shadow is computed from the window's drawn alpha, so it goes stale
+    /// whenever SwiftUI changes the shape (the bubble coming and going). Re-take it
+    /// on the next turn, once the content has drawn, and again after the transition.
+    private func scheduleShadowInvalidation() {
+        DispatchQueue.main.async { [weak self] in
+            self?.panel?.invalidateShadow()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.shadowSettleDelay) { [weak self] in
+            self?.panel?.invalidateShadow()
+        }
     }
 
     private func topCenteredFrame(width: CGFloat, height: CGFloat) -> NSRect {
