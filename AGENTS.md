@@ -15,6 +15,7 @@
 - `swift build -c release`: build production configuration.
 - `swift test`: run XCTest suites (currently reports `no tests found` until tests are added).
 - `.build/debug/Mag`: run the app directly after a debug build.
+- `./scripts/install_local.sh`: release build signed with the local Apple Development cert, installed to `/Applications/Mag.app`. Always install this way, never ad-hoc: ad-hoc rebuilds lose the Accessibility grant.
 
 Run build commands before opening a PR to catch compile-time regressions early.
 
