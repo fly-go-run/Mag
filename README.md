@@ -38,6 +38,12 @@ Create an unsigned app bundle and zip artifact locally:
 ./scripts/package_app.sh
 ```
 
+Build, sign with your Apple Development certificate and install to `/Applications` (keeps the Accessibility grant across rebuilds):
+
+```bash
+./scripts/install_local.sh
+```
+
 ## Documentation
 
 - `docs/architecture.md` — current architecture, storage model, permissions, and known limitations
