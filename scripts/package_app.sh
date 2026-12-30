@@ -12,13 +12,17 @@ ZIP_PATH="$DIST_DIR/Mag-unsigned.zip"
 
 echo "[1/4] Building release binary..."
 cd "$ROOT_DIR"
-swift build -c release
+# UNIVERSAL=1 builds for both Apple silicon and Intel (used by release-dmg.sh).
+ARCH_FLAGS=()
+[[ "${UNIVERSAL:-0}" == "1" ]] && ARCH_FLAGS=(--arch arm64 --arch x86_64)
+swift build -c release "${ARCH_FLAGS[@]}"
+BIN_DIR="$(swift build -c release "${ARCH_FLAGS[@]}" --show-bin-path)"
 
 echo "[2/4] Preparing app bundle..."
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
-cp "$ROOT_DIR/.build/release/Mag" "$MACOS_DIR/Mag"
+cp "$BIN_DIR/Mag" "$MACOS_DIR/Mag"
 cp "$ROOT_DIR/Mag/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
 cp "$ROOT_DIR/Mag/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 cp "$ROOT_DIR/Mag/Resources/StatusBarIconTemplate.png" "$RESOURCES_DIR/StatusBarIconTemplate.png"

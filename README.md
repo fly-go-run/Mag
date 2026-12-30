@@ -13,12 +13,15 @@ Formerly named ClipLite; on first launch Mag copies the old ClipLite data and se
 - Persists history with SQLite plus file storage for visual assets and pasteboard archives
 - Includes cleanup, thumbnail generation, startup options, and regression tests
 
-## Requirements
+## Install
 
-- macOS 13+
-- Swift 6.2 toolchain
+Download the latest `Mag-<version>.dmg` from [Releases](https://github.com/fly-go-run/Mag/releases/latest), open it and drag Mag to Applications. The app is signed and notarized by Apple, and runs on Apple silicon and Intel Macs with macOS 13 or later.
+
+Auto-paste needs the Accessibility permission: System Settings → Privacy & Security → Accessibility.
 
 ## Development
+
+Needs the Swift 6.2 toolchain.
 
 ```bash
 swift build
@@ -42,6 +45,12 @@ Build, sign with your Apple Development certificate and install to `/Application
 
 ```bash
 ./scripts/install_local.sh
+```
+
+Build the signed and notarized disk image for a release (needs a Developer ID certificate and an App Store Connect API key, see the script header):
+
+```bash
+./scripts/release-dmg.sh
 ```
 
 ## Documentation
