@@ -45,6 +45,9 @@ struct PanelPlacementEngine {
     struct Expansion: Equatable {
         let frame: CGRect
         let detailSide: DetailSide
+        /// Distance from the top of `frame` down to the top of the collapsed list,
+        /// which keeps its screen position when the window grows vertically.
+        var listTopInset: CGFloat = 0
     }
 
     struct Configuration: Equatable {
@@ -153,10 +156,18 @@ struct PanelPlacementEngine {
     /// The list stays pinned to the collapsed origin on the chosen side. If that side
     /// cannot fit the expanded width, the opposite side is used. A final clamp keeps
     /// the window fully on-screen even when the preferred side was wrong.
+    ///
+    /// A list shorter than `minimumHeight` also grows vertically, so a tall preview
+    /// beside a short list is not clipped. It grows downward when `growsDownward`
+    /// (the list hangs below its anchor) and upward otherwise, then shifts the other
+    /// way if the screen edge is in the way; the list's own screen position never
+    /// changes, and `listTopInset` says where it sits inside the taller frame.
     static func expand(
         collapsedFrame: CGRect,
         preferredSide: DetailSide,
         expandedWidth: CGFloat,
+        minimumHeight: CGFloat = 0,
+        growsDownward: Bool = true,
         usableFrame: CGRect
     ) -> Expansion? {
         guard isValid(rect: collapsedFrame),
@@ -166,7 +177,8 @@ struct PanelPlacementEngine {
               usableFrame.width > 0,
               usableFrame.height > 0,
               expandedWidth.isFinite,
-              expandedWidth > 0 else {
+              expandedWidth > 0,
+              minimumHeight.isFinite else {
             return nil
         }
 
@@ -191,17 +203,24 @@ struct PanelPlacementEngine {
         let capacity = side == .leading ? leadingCapacity : trailingCapacity
         let width = max(collapsedFrame.width, min(targetWidth, capacity))
         let x = side == .leading ? collapsedFrame.maxX - width : collapsedFrame.minX
+        // Never taller than the screen allows, never shorter than the list itself.
+        let height = max(collapsedFrame.height, min(minimumHeight, usableFrame.height))
+        let y = growsDownward ? collapsedFrame.maxY - height : collapsedFrame.minY
         let frame = clamp(
             CGRect(
                 x: x,
-                y: collapsedFrame.minY,
+                y: y,
                 width: width,
-                height: collapsedFrame.height
+                height: height
             ),
             within: usableFrame
         )
 
-        return Expansion(frame: frame, detailSide: side)
+        return Expansion(
+            frame: frame,
+            detailSide: side,
+            listTopInset: max(0, frame.maxY - collapsedFrame.maxY)
+        )
     }
 
     private struct Candidate {

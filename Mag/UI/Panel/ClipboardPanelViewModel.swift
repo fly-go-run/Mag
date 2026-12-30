@@ -57,9 +57,12 @@ final class ClipboardPanelViewModel: ObservableObject {
     @Published private(set) var panelDismissalTick = 0
     @Published private(set) var activeFilter: ItemFilter = .all
     @Published private(set) var hotkeyDisplayName = AppSettings.default.hotkeyPreset.displayName
-    @Published private(set) var panelStyle: PanelStyle = .glass
     @Published private(set) var showSourceAppIcons = false
     @Published private(set) var panelDetailSide: PanelDetailSide = .trailing
+    // Where the list sits inside the window while the preview has widened it; set
+    // by the controller once per presentation, before the window is shown.
+    @Published private(set) var panelListHeight = ClipboardPanelMetrics.maximumHeight
+    @Published private(set) var expandedListTopInset: CGFloat = 0
     @Published private(set) var editingTitleItemID: UUID?
 
     // Injected by the coordinator; runs a full-history search off the main thread.
@@ -440,13 +443,6 @@ final class ClipboardPanelViewModel: ObservableObject {
         hotkeyDisplayName = displayName
     }
 
-    func updatePanelStyle(_ style: PanelStyle) {
-        guard style != panelStyle else {
-            return
-        }
-        panelStyle = style
-    }
-
     func updateShowSourceAppIcons(_ show: Bool) {
         guard show != showSourceAppIcons else {
             return
@@ -459,6 +455,15 @@ final class ClipboardPanelViewModel: ObservableObject {
             return
         }
         panelDetailSide = side
+    }
+
+    func updatePanelGeometry(listHeight: CGFloat, expandedListTopInset: CGFloat) {
+        if listHeight != panelListHeight {
+            panelListHeight = listHeight
+        }
+        if expandedListTopInset != self.expandedListTopInset {
+            self.expandedListTopInset = expandedListTopInset
+        }
     }
 
     func thumbnail(for item: ClipItem) -> NSImage? {

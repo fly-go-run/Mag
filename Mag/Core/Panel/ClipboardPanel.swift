@@ -16,7 +16,9 @@ final class ClipboardPanel: NSPanel {
         level = .statusBar
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = false
+        // The system shadow follows the drawn shape (list, or list plus bubble) and
+        // matches other floating chrome; the controller invalidates it on changes.
+        hasShadow = true
         hidesOnDeactivate = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
     }

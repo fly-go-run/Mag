@@ -52,17 +52,7 @@ struct SettingsRootView: View {
                     Text("Dark").tag(ThemeMode.dark)
                 }
 
-                Picker("Panel Style", selection: panelStyleBinding) {
-                    ForEach(PanelStyle.allCases) { style in
-                        Text(style.displayName).tag(style)
-                    }
-                }
-
                 Toggle("Show source app icons in the list", isOn: showSourceAppIconsBinding)
-
-                Text("Solid style is pure white with the Light theme and near-black with the Dark theme.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
 
                 Text("If the shortcut conflicts with another app, Mag keeps the previous shortcut.")
                     .font(.footnote)
@@ -256,15 +246,6 @@ struct SettingsRootView: View {
             get: { settingsManager.settings.showSourceAppIcons },
             set: { value in
                 updateSettings { $0.showSourceAppIcons = value }
-            }
-        )
-    }
-
-    private var panelStyleBinding: Binding<PanelStyle> {
-        Binding(
-            get: { settingsManager.settings.panelStyle },
-            set: { value in
-                updateSettings { $0.panelStyle = value }
             }
         )
     }
